@@ -4,6 +4,7 @@
 // downloads.
 
 import { withDefaults, serialize, parse } from './core/project.js';
+import { DEFAULT_CHARSET } from './core/skeletons.js';
 import { PAPER_NAMES, CELL_ASPECT } from './core/layout.js';
 import { linearRGB, planCrop } from './core/tone.js';
 import { GAP_LADDER } from './core/export.js';
@@ -545,7 +546,7 @@ function bindCheck(id, path) {
 function bindSeg(id, attr, path) {
   const host = $(id);
   const btns = [...host.querySelectorAll('button')];
-  btns.forEach((b) => b.addEventListener('click', () => { setByPath(path, b.dataset[attr]); sync(); commit(); replan(0); }));
+  btns.forEach((b) => b.addEventListener('click', () => { setByPath(path, b.dataset[attr]); sync(); updateVisibility(); commit(); replan(0); }));
   const sync = () => btns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset[attr] === getByPath(path))));
   return { sync };
 }
@@ -564,6 +565,10 @@ const bindings = [
   bindSelect('caps', 'text.caps', { toValue: (v) => v === 'caps', fromValue: (v) => (v ? 'caps' : 'typed') }),
   bindSelect('spaces', 'text.spaces'),
   bindCheck('stripPunct', 'text.stripPunct'),
+  bindSeg('sourceSeg', 'source', 'text.source'),
+  bindRange('shape', 'text.shape', { scale: 100, fmt: (v) => `${v}%` }),
+  bindNumber('weight', 'letters.weight', { min: 0.05, max: 10 }),
+  { sync: () => { $('charset').value = state.settings.text.charset; } },
   bindSelect('unsupported', 'text.unsupported'),
   bindSelect('paper', 'poster.paper'),
   bindNumber('paperW', 'poster.width', { min: 20, max: 5000 }),
@@ -679,17 +684,42 @@ function syncControls() {
 
 function updateVisibility() {
   const s = state.settings;
+  const choose = s.text.source === 'choose';
+  $('chooseGroup').hidden = !choose;
+  $('textGroup').hidden = choose;
+  $('weightRow').hidden = !choose;
+  $('varyRow').hidden = choose;
+  $('thickestRow').hidden = choose;
   $('customGroup').hidden = s.poster.paper !== 'custom';
   $('overlapRow').hidden = s.print.tile === 'off';
   $('pdfGroup').hidden = s.print.format !== 'pdf';
   $('dpiRow').hidden = s.print.format !== 'png';
-  $('cellW').disabled = s.text.fill === 'once';
+  // "fit once" sizes the letters only when they come from the text
+  const fitOnce = s.text.fill === 'once' && s.text.source !== 'choose';
+  $('cellW').disabled = fitOnce;
   const cm = s.color.mode;
   $('colorGroup').hidden = cm === 'black';
   $('countRow').hidden = cm !== 'palette';
   $('compress').disabled = cm !== 'black';
   $('saturation').disabled = cm === 'black';   // black mode sees lightness only
   renderSwatches();
+}
+
+// fitted characters: the character set
+let charsetTimer = 0;
+$('charset').addEventListener('input', () => {
+  state.settings.text.charset = $('charset').value;
+  replan(200);
+  clearTimeout(charsetTimer); charsetTimer = setTimeout(commit, 800);
+});
+const CHARSETS = {
+  charsetDefault: DEFAULT_CHARSET,
+  charsetCaps: ' ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+  charsetLower: ' abcdefghijklmnopqrstuvwxyz',
+  charsetMarks: ' .,:;!\'"-+=*/\\|()[]<>#%&@$^~_`{}',
+};
+for (const [id, set] of Object.entries(CHARSETS)) {
+  $(id).addEventListener('click', () => { state.settings.text.charset = set; syncControls(); commit(); replan(0); });
 }
 
 // ---------- view bar ----------
@@ -732,9 +762,21 @@ function updateNotes() {
 
   const ptSize = Math.round(g.ch * 72 / 25.4);
   $('cellUnit').textContent = `× ${(g.cw * CELL_ASPECT).toFixed(2)} mm`;
-  if (s.text.fill === 'once') $('cellW').value = g.cw;
+  const fitOnce = s.text.fill === 'once' && s.text.source !== 'choose';
+  if (fitOnce) $('cellW').value = g.cw;
   $('gridNote').textContent = `${g.cols} × ${g.rows} letters on ${g.W.toFixed(0)} × ${g.H.toFixed(0)} mm` +
-    `${s.text.fill === 'once' ? ', letter size set by the text' : ''}; type about ${ptSize} pt, readable from about ${(g.ch * 0.4).toFixed(1)} m.`;
+    `${fitOnce ? ', letter size set by the text' : ''}; type about ${ptSize} pt, readable from about ${(g.ch * 0.4).toFixed(1)} m.`;
+
+  // fitted characters
+  const ci = info.chooser;
+  if (ci) {
+    const parts = [`${ci.count} characters at ${s.letters.weight} mm reach ${pct(ci.lo)}–${pct(ci.hi)} ink.`];
+    if (ci.excluded.length) parts.push(`Left out, because they would close up at this weight: ${ci.excluded.join(' ')}`);
+    if (ci.unsupported.length) parts.push(`Not in the letter set: ${ci.unsupported.join(' ')}`);
+    if (!ci.count) parts.push('No usable characters: add some, or use a thinner weight.');
+    $('chooseNote').textContent = parts.join(' ');
+    $('chooseNote').className = ci.count ? 'note' : 'note warn';
+  }
 
   // text states
   $('textCount').textContent = `${info.textLength.toLocaleString()} characters; the poster holds ${info.cells.toLocaleString()}`;
@@ -760,7 +802,9 @@ function updateNotes() {
     : k > 1 ? `${Math.round(k * 100)}%: past the limit; dark areas get darker, but spaces inside letters close up and letters may join their neighbors.`
       : `At 100%, every space inside a letter stays at least ${s.letters.gap} mm open, and letters stay ${s.letters.gap} mm apart.`;
   const reach = m.reach.filter((r) => /[A-Za-z0-9]/.test(r.ch));
-  if (reach.length && !m.color) {
+  if (info.chooser) {
+    $('reachNote').textContent = '';
+  } else if (reach.length && !m.color) {
     const lo = Math.min(...reach.map((r) => r.cMin)), hi = Math.max(...reach.map((r) => r.cMax));
     $('reachNote').textContent = `The letters of this text reach ${pct(lo)} to ${pct(hi)} ink; tones are fitted into ${pct(m.range.lo)}–${pct(m.range.hi)}, the range most of them reach.`;
   } else if (m.color) {

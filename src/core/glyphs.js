@@ -440,3 +440,32 @@ function vertexInStroke(g, k, a) {
   return g._vs[k] === a;
 }
 
+
+const patternCache = new Map();
+
+/**
+ * Where a character's ink falls at a uniform radius: the inked share of each
+ * of nx x ny equal parts of the cell (row-major), measured on the coverage
+ * table's samples. Their mean is coverageTable(...).cov(R). Used to pick the
+ * character whose shape best matches a patch of the image.
+ */
+export function patternAt(ch, set, R, margin, nx, ny) {
+  const key = `${set}:${ch}:${R}:${margin}:${nx}:${ny}`;
+  let p = patternCache.get(key);
+  if (p) return p;
+  if (patternCache.size > 4000) patternCache.clear();
+  const s = tableSamples(ch, set);
+  p = new Float32Array(nx * ny);
+  const cnt = new Float32Array(nx * ny);
+  for (let j = 0; j < s.ny; j++) {
+    const py = Math.min(ny - 1, Math.floor(j * ny / s.ny));
+    for (let i = 0; i < s.nx; i++) {
+      const k = j * s.nx + i, q = py * nx + Math.min(nx - 1, Math.floor(i * nx / s.nx));
+      cnt[q]++;
+      if (s.d[k] < R && s.cd[k] > margin) p[q]++;
+    }
+  }
+  for (let q = 0; q < p.length; q++) p[q] /= cnt[q];
+  patternCache.set(key, p);
+  return p;
+}

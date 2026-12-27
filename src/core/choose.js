@@ -1,0 +1,155 @@
+// Fitted characters: instead of the user's text, every letter is drawn at
+// ONE uniform stroke weight and the program picks, cell by cell, the
+// character that best renders that patch of the image.
+//
+// Each candidate character has, at the uniform radius R, a coverage (its
+// overall darkness) and a pattern: the inked share of each of the 6 x 9
+// parts of its cell, the same grid as the wanted coverage map. A cell's score
+// for a candidate blends
+//     shape:  mean squared difference between pattern and image patch
+//     tone:   squared difference of their means
+// by the "match shapes" setting (0: tone only, 1: shape only). With error
+// diffusion on, the tone a cell misses passes to its neighbors as in
+// makePlan, so areas keep their tone even with few characters.
+//
+// A character whose legibility limit is thinner than R would close up at
+// that weight, so it is left out (and listed). A space in the set is a blank
+// cell: the only way to get pure paper.
+
+import { coverageTable, legibilityLimit, patternAt } from './glyphs.js';
+import { charsOf, DEFAULT_CHARSET } from './skeletons.js';
+import { makePlan, strokeLimits, MAP_X, MAP_Y } from './plan.js';
+
+export { DEFAULT_CHARSET };
+const ERR_CAP = 0.1;
+const NP = MAP_X * MAP_Y;
+
+/** The uniform radius, units (effective, like strokeLimits): never under the thinnest. */
+export function uniformRadius(g, letters, print = {}) {
+  const lim = strokeLimits(g, letters, print);
+  return Math.max(lim.rThin, (letters.weight ?? 0.5) / 2 / g.unit + lim.spread);
+}
+
+/**
+ * The characters that can be drawn at radius R.
+ * @returns {{list: [{ch, cov, pat}], excluded: string[], unsupported: string[], lo, hi}}
+ *   ch null for the blank space; lo..hi the coverage range they span
+ */
+export function candidates(charset, set, R, lim) {
+  const supported = new Set(charsOf(set));
+  const list = [], excluded = [], unsupported = [];
+  const seen = new Set();
+  for (const ch of String(charset || '')) {
+    if (seen.has(ch)) continue;
+    seen.add(ch);
+    if (ch === ' ') { list.push({ ch: null, cov: 0, pat: new Float32Array(NP) }); continue; }
+    if (!supported.has(ch)) { unsupported.push(ch); continue; }
+    const { rLim } = legibilityLimit(ch, set, lim.rThin, lim.gap);
+    if (R > Math.max(lim.rThin, lim.k * rLim) + 1e-9) { excluded.push(ch); continue; }
+    list.push({ ch, cov: coverageTable(ch, set, lim.margin).cov(R), pat: patternAt(ch, set, R, lim.margin, MAP_X, MAP_Y) });
+  }
+  let lo = Infinity, hi = -Infinity;
+  for (const c of list) { lo = Math.min(lo, c.cov); hi = Math.max(hi, c.cov); }
+  if (!list.length) { lo = 0; hi = 0; }
+  return { list, excluded, unsupported, lo, hi };
+}
+
+/**
+ * Pick a character for every cell.
+ * @param C      wanted coverage map, (cols*MAP_X) x (rows*MAP_Y)
+ * @param shape  0..1, the weight of shape against tone
+ * @returns {Array<string|null>} null = blank
+ */
+export function chooseChars(g, C, cands, { shape = 0.5, diffuse = true } = {}) {
+  const n = g.cols * g.rows, mw = g.cols * MAP_X;
+  const out = new Array(n);
+  const err = new Float32Array(n);
+  const list = cands.list;
+  const t = new Float32Array(NP);
+  for (let r = 0; r < g.rows; r++) {
+    const ltr = r % 2 === 0;
+    for (let q = 0; q < g.cols; q++) {
+      const c = ltr ? q : g.cols - 1 - q, i = r * g.cols + c;
+      let mean = 0;
+      for (let y = 0; y < MAP_Y; y++) {
+        const b = (r * MAP_Y + y) * mw + c * MAP_X;
+        for (let x = 0; x < MAP_X; x++) { const v = C[b + x]; t[y * MAP_X + x] = v; mean += v; }
+      }
+      mean /= NP;
+      const e = err[i], want = mean + e;
+      let best = Infinity, bk = 0;
+      for (let k = 0; k < list.length; k++) {
+        const cand = list[k];
+        const md = cand.cov - want;
+        let score = (1 - shape) * md * md;
+        if (shape > 0) {
+          let ssd = 0;
+          const p = cand.pat;
+          for (let j = 0; j < NP; j++) { const d = p[j] - t[j] - e; ssd += d * d; }
+          score += shape * ssd / NP;
+        }
+        if (score < best) { best = score; bk = k; }
+      }
+      out[i] = list.length ? list[bk].ch : null;
+      if (!diffuse || !list.length) continue;
+      const left = Math.max(-ERR_CAP, Math.min(ERR_CAP, want - list[bk].cov));
+      const dx = ltr ? 1 : -1;
+      if (c + dx >= 0 && c + dx < g.cols) err[i + dx] += left * 7 / 16;
+      if (r + 1 < g.rows) {
+        if (c - dx >= 0 && c - dx < g.cols) err[i + g.cols - dx] += left * 3 / 16;
+        err[i + g.cols] += left * 5 / 16;
+        if (c + dx >= 0 && c + dx < g.cols) err[i + g.cols + dx] += left * 1 / 16;
+      }
+    }
+  }
+  return out;
+}
+
+/** The chooser's setup for a grid: radius, candidates, and its settings. */
+export function chooserFor(g, s) {
+  const lim = strokeLimits(g, s.letters, s.print);
+  const R = uniformRadius(g, s.letters, s.print);
+  const cands = candidates(s.text.charset ?? DEFAULT_CHARSET, s.letters.set || 1, R, lim);
+  return { R, cands, shape: s.text.shape ?? 0.5, diffuse: s.letters.diffuse !== false };
+}
+
+/**
+ * makePlan on the chosen characters, then every vertex set to the uniform
+ * radius (makePlan would vary them) and each cell's achieved coverage to
+ * its character's coverage at that radius. Blank cells stay empty.
+ * @param C  the coverage map the characters were chosen for
+ */
+export function uniformPlan(g, chars, C, s, ch) {
+  const cells = chars.map((c) => (c === null ? ' ' : c));
+  const plan = makePlan(g, cells, C, {
+    ...s, text: { ...s.text, spaces: 'blank' }, image: { ...s.image, compress: false },
+    letters: { ...s.letters, vary: 'letter', diffuse: false },
+  });
+  plan.Rv.fill(ch.R);
+  for (let i = 0; i < plan.achieved.length; i++) {
+    const gl = plan.glyphs[plan.cellGlyph[i]];
+    plan.achieved[i] = gl.empty ? 0 : gl.table.cov(ch.R);
+  }
+  // warnings against what the whole set reaches
+  let nDark = 0, nLight = 0;
+  for (let i = 0; i < plan.warn.length; i++) {
+    const t = plan.target[i];
+    plan.warn[i] = t > ch.cands.hi + 0.03 ? 1 : t < ch.cands.lo - 0.03 ? -1 : 0;
+    if (plan.warn[i] > 0) nDark++; else if (plan.warn[i] < 0) nLight++;
+  }
+  plan.nDark = nDark; plan.nLight = nLight;
+  plan.chars = cells;
+  plan.chooser = { R: ch.R, lo: ch.cands.lo, hi: ch.cands.hi, count: ch.cands.list.length, excluded: ch.cands.excluded, unsupported: ch.cands.unsupported };
+  return plan;
+}
+
+/** The whole fitted-characters plan in black: compress, choose, plan. */
+export function makeChooserPlan(g, C, s) {
+  const ch = chooserFor(g, s);
+  const { lo, hi } = ch.cands;
+  const Cc = s.image.compress !== false ? C.map((v) => lo + v * (hi - lo)) : C;
+  const chars = chooseChars(g, Cc, ch.cands, ch);
+  const plan = uniformPlan(g, chars, Cc, s, ch);
+  plan.range = { lo, hi, compress: s.image.compress !== false };
+  return plan;
+}

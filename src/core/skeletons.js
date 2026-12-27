@@ -26,6 +26,9 @@
 // drawn to fill the cell: I, l, i and 1 have slab serifs, and the
 // punctuation is oversized.
 
+/** The characters "fitted characters" may use unless told otherwise (the space is a blank cell). */
+export const DEFAULT_CHARSET = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:;!?\'"-+=*/\\|()[]<>#%&@$';
+
 /** The largest stroke radius any character may reach, in units. */
 export const MAX_R = 0.5;
 

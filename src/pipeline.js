@@ -8,6 +8,7 @@ import { grid, fitCellWidth, normalizeText, fillCells } from './core/layout.js';
 import { planCrop, coverageMap, colorMaps } from './core/tone.js';
 import { makePlan, MAP_X, MAP_Y } from './core/plan.js';
 import { makeColorPlan } from './core/color.js';
+import { makeChooserPlan } from './core/choose.js';
 import { withDefaults } from './core/project.js';
 
 export { withDefaults };
@@ -32,16 +33,21 @@ export class Pipeline {
     const norm = normalizeText(s.text.text, s.text, supported);
     const n0 = [...norm.text].length;
 
+    // fitted characters ignore the text: the plan chooses each cell's character
+    const choose = s.text.source === 'choose';
+
     // the grid; "fit once" sizes the letters to the text
     let g = grid(s.poster, s.print);
     let fitCell = null;
-    if (s.text.fill === 'once' && n0) {
+    if (choose) {
+      // the letter size is the user's
+    } else if (s.text.fill === 'once' && n0) {
       g = grid(s.poster, s.print, fitCellWidth(n0, g.area));
     } else if (s.text.fill === 'cut' && n0 > g.cols * g.rows) {
       fitCell = fitCellWidth(n0, g.area);
     }
     const n = g.cols * g.rows;
-    const { chars, used, total } = fillCells(norm.text, n, s.text.fill, s.text.spaces);
+    let { chars, used, total } = choose ? { chars: null, used: 0, total: 0 } : fillCells(norm.text, n, s.text.fill, s.text.spaces);
 
     // the wanted coverage map
     const mw = g.cols * MAP_X, mh = g.rows * MAP_Y;
@@ -65,16 +71,19 @@ export class Pipeline {
     }
     const planKey = JSON.stringify([mapKey, s.text, s.letters, s.print.spread, colorMode ? s.color : null]);
     if (this.cache.planKey !== planKey) {
-      this.cache.plan = colorMode ? makeColorPlan(g, chars, this.cache.rgb, s) : makePlan(g, chars, this.cache.map, s);
+      this.cache.plan = colorMode ? makeColorPlan(g, chars, this.cache.rgb, s)
+        : choose ? makeChooserPlan(g, this.cache.map, s) : makePlan(g, chars, this.cache.map, s);
       this.cache.planKey = planKey;
       this.timing.plan = performance.now() - t;
     }
     const pxPerCell = Math.min(crop.w / g.cols, crop.h / g.rows);
+    if (choose) chars = this.cache.plan.chars;
     return {
       s, g, chars, plan: this.cache.plan,
       info: {
         unsupported: norm.unsupported, textLength: n0, used, total, fitCell,
         lowRes: this.luma !== WHITE && pxPerCell < 2, pxPerCell, crop, cells: n,
+        chooser: choose ? this.cache.plan.chooser : null,
       },
     };
   }

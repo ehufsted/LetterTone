@@ -27,7 +27,16 @@ Work down the panel, or jump to any group; every change updates the preview.
    letters cannot follow. *Saturation* (color modes only) makes colors stronger
    or grayer at the same lightness. *Fit tones* compresses the image into the range most
    of the text's letters can reach.
-2. **Text.** Paste it or load a `.txt`.
+2. **Text.** *Letters from*: *My text*, or *Fitted to the image*. Fitted
+   characters ignore the text: every letter is drawn at one *Stroke weight*
+   (under Letters), and for each cell the program picks, from the
+   *Characters* you allow, the one that renders that patch of the image best.
+   *Match shapes* sets how much that choice looks at where the strokes fall
+   (0%: darkness only). A space in the set is a blank cell. Characters that
+   would close up at the chosen weight are left out and listed. All the color
+   modes and error diffusion work with it.
+
+   With your own text: paste it or load a `.txt`.
    - *Fill*: *Repeat* fills the poster. *Fit once* sizes the letters so the
      text fits exactly once. *Once, cut off* keeps your letter size and offers
      the size that would fit.
@@ -42,7 +51,7 @@ Work down the panel, or jump to any group; every change updates the preview.
    letter size (a cell's width; its height is 1.5 times that).
 4. **Letters.**
    - *Varies within letters* lets one letter be thick at one end and thin at
-     the other; *Per letter* gives each letter one weight.
+     the other; *Per letter* (the default) gives each letter one weight.
    - *Thinnest stroke* and *Smallest gap* are what your printer can hold.
    - *Legibility limit* at 100% keeps every space inside a letter, and
      between letters, at least the smallest gap. Below 100% letters stay

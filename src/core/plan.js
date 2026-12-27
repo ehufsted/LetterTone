@@ -11,7 +11,8 @@
 //    Optional (letters.diffuse): off, each cell just takes the nearest tone
 //    its character reaches -- calmer texture, less faithful tone.
 // 4. Each cell's achieved coverage gives its base radius R0 from the table.
-//    "Within letters", each vertex then moves off R0 by the table's slope
+//    "Within letters" (letters.vary; per letter is the default), each
+//    vertex then moves off R0 by the table's slope
 //    times how far the image under it is from the letter's own mean:
 //      R_k = R0 + slope * (C(P_k) - m'),
 //    m' being the mean of C along the centerline (length-weighted), so the
@@ -172,7 +173,7 @@ export function makePlan(g, chars, C, settings) {
   const offsets = new Int32Array(n + 1);
   for (let i = 0; i < n; i++) offsets[i + 1] = offsets[i] + (geo[cellGlyph[i]] ? geo[cellGlyph[i]].verts.length / 2 : 0);
   const Rv = new Float32Array(offsets[n]);
-  const within = letters.vary !== 'letter';
+  const within = letters.vary === 'within';   // per letter unless asked
   const pitchX = g.cw / MAP_X, pitchY = g.ch / MAP_Y;
   for (let i = 0; i < n; i++) {
     const gl = glyphs[cellGlyph[i]], ge = geo[cellGlyph[i]];
