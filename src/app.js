@@ -5,7 +5,7 @@
 
 import { withDefaults, serialize, parse } from './core/project.js';
 import { PAPER_NAMES, CELL_ASPECT } from './core/layout.js';
-import { linearLuma, planCrop } from './core/tone.js';
+import { linearRGB, planCrop } from './core/tone.js';
 import { GAP_LADDER } from './core/export.js';
 import { SAMPLE_IMAGE, SAMPLE_TEXT } from './app/sample.js';
 
@@ -83,9 +83,10 @@ function onPlan(m) {
   c.getContext('2d').putImageData(new ImageData(t.data, t.w, t.h), 0, 0);
   state.targetCanvas = c;
   if (!state.view.fitted) fitView();
-  updateNotes();
+  // draw first: a fault in the notes must never leave the preview stale
   if (state.view.mode === 'specimen') requestSpecimen();
   requestRender();
+  try { updateNotes(); } catch (err) { console.error(err); setStatus('could not update the notes: ' + err.message, 'bad'); }
 }
 
 function stageSize() {
@@ -484,8 +485,8 @@ function setImageObject(im, record = true) {
   state.image = im;
   if (im) {
     const data = im.canvas.getContext('2d').getImageData(0, 0, im.canvas.width, im.canvas.height);
-    const luma = linearLuma(data);
-    engine.postMessage({ type: 'image', luma }, [luma.Y.buffer]);
+    const luma = linearRGB(data);
+    engine.postMessage({ type: 'image', luma }, [luma.Y.buffer, luma.R.buffer, luma.G.buffer, luma.B.buffer]);
     const t = document.createElement('canvas'), s = Math.min(1, 160 / Math.max(im.canvas.width, im.canvas.height));
     t.width = Math.round(im.canvas.width * s); t.height = Math.round(im.canvas.height * s);
     t.getContext('2d').drawImage(im.canvas, 0, 0, t.width, t.height);
@@ -521,12 +522,12 @@ function bindRange(id, path, { scale = 1, fmt = (v) => String(v) } = {}) {
   el.addEventListener('change', commit);
   return { sync: () => { el.value = getByPath(path) * scale; show(); } };
 }
-function bindNumber(id, path, { min = -Infinity, max = Infinity } = {}) {
+function bindNumber(id, path, { min = -Infinity, max = Infinity, integer = false } = {}) {
   const el = $(id);
   el.addEventListener('change', () => {
     let v = parseFloat(el.value);
     if (!isFinite(v)) { el.value = getByPath(path); return; }
-    v = Math.min(max, Math.max(min, v)); el.value = v;
+    v = Math.min(max, Math.max(min, integer ? Math.round(v) : v)); el.value = v;
     setByPath(path, v); commit(); replan(0);
   });
   return { sync: () => { el.value = getByPath(path); } };
@@ -556,11 +557,13 @@ const bindings = [
   bindRange('brightness', 'image.brightness', { scale: 100 }),
   bindRange('contrast', 'image.contrast', { scale: 100 }),
   bindRange('midtones', 'image.midtones', { scale: 100 }),
+  bindRange('saturation', 'image.saturation', { scale: 100 }),
   bindRange('smoothing', 'image.smoothing', { fmt: (v) => `${v.toFixed(2)} mm` }),
   bindCheck('compress', 'image.compress'),
   bindSelect('fill', 'text.fill'),
   bindSelect('caps', 'text.caps', { toValue: (v) => v === 'caps', fromValue: (v) => (v ? 'caps' : 'typed') }),
   bindSelect('spaces', 'text.spaces'),
+  bindCheck('stripPunct', 'text.stripPunct'),
   bindSelect('unsupported', 'text.unsupported'),
   bindSelect('paper', 'poster.paper'),
   bindNumber('paperW', 'poster.width', { min: 20, max: 5000 }),
@@ -573,6 +576,7 @@ const bindings = [
   bindNumber('thickest', 'letters.thickest', { min: 0.1, max: 20 }),
   bindNumber('gap', 'letters.gap', { min: 0.03, max: 3 }),
   bindRange('legibility', 'letters.legibility', { scale: 100, fmt: (v) => `${v}%` }),
+  bindCheck('diffuse', 'letters.diffuse'),
   bindSelect('format', 'print.format'),
   bindCheck('bleed', 'print.bleed'),
   bindCheck('cropMarks', 'print.cropMarks'),
@@ -581,7 +585,53 @@ const bindings = [
   bindNumber('overlap', 'print.overlap', { min: 0, max: 50 }),
   bindSelect('pngDpi', 'print.pngDpi', { toValue: Number, fromValue: String }),
   bindSelect('stripPaper', 'print.stripPaper'),
+  bindSelect('colorMode', 'color.mode'),
+  bindNumber('inkCount', 'color.count', { min: 2, max: 8, integer: true }),
+  { sync: () => { for (const b of $('colorAutoSeg').querySelectorAll('button')) b.setAttribute('aria-pressed', String((b.dataset.auto === 'auto') === !!state.settings.color.auto)); } },
 ];
+for (const b of $('colorAutoSeg').querySelectorAll('button')) {
+  b.addEventListener('click', () => {
+    const auto = b.dataset.auto === 'auto';
+    if (!auto && state.settings.color.auto) adoptFittedColors();
+    state.settings.color.auto = auto;
+    syncControls(); commit(); replan(0);
+  });
+}
+
+/** Copy the fitted colors into the settings, so "My own" starts from them. */
+function adoptFittedColors() {
+  const fc = state.sum && state.sum.color;
+  if (!fc) return;
+  const c = state.settings.color;
+  c.paper = fc.paper;
+  if (fc.palette) c.inks = fc.palette.concat(c.inks.slice(fc.palette.length));
+}
+
+/** The background and ink swatches: the fitted colors, or the user's (editing one makes them the user's). */
+function renderSwatches() {
+  const c = state.settings.color, fc = state.sum && state.sum.color;
+  if (c.mode === 'black') return;
+  const pal = c.mode === 'palette' || c.mode === 'duotone';
+  const n = c.mode === 'duotone' ? 1 : Math.max(2, Math.min(8, Math.round(c.count) || 4));
+  const paper = c.auto && fc ? fc.paper : c.paper;
+  const inks = pal ? (c.auto && fc && fc.palette ? fc.palette : c.inks.slice(0, n)) : [];
+  const box = (label, value, onPick, cls = '') => {
+    const d = document.createElement('label');
+    d.className = 'swatch ' + cls;
+    const inp = document.createElement('input');
+    inp.type = 'color'; inp.value = value; inp.title = `${label}: ${value}`;
+    inp.setAttribute('aria-label', label);
+    inp.addEventListener('change', () => {
+      if (state.settings.color.auto) { adoptFittedColors(); state.settings.color.auto = false; }
+      onPick(inp.value); syncControls(); commit(); replan(0);
+    });
+    d.append(inp, document.createTextNode(label));
+    return d;
+  };
+  const items = [box('background', paper, (v) => { state.settings.color.paper = v; }, 'paper')];
+  inks.forEach((h, k) => items.push(box(n === 1 ? 'ink' : `ink ${k + 1}`, h, (v) => { state.settings.color.inks[k] = v; })));
+  $('swatches').replaceChildren(...items);
+}
 // crop zoom
 $('zoom').addEventListener('input', () => {
   state.settings.image.crop.zoom = +$('zoom').value; $('zoomVal').textContent = (+$('zoom').value).toFixed(2) + '×';
@@ -634,6 +684,12 @@ function updateVisibility() {
   $('pdfGroup').hidden = s.print.format !== 'pdf';
   $('dpiRow').hidden = s.print.format !== 'png';
   $('cellW').disabled = s.text.fill === 'once';
+  const cm = s.color.mode;
+  $('colorGroup').hidden = cm === 'black';
+  $('countRow').hidden = cm !== 'palette';
+  $('compress').disabled = cm !== 'black';
+  $('saturation').disabled = cm === 'black';   // black mode sees lightness only
+  renderSwatches();
 }
 
 // ---------- view bar ----------
@@ -667,7 +723,7 @@ function updateNotes() {
   const s = state.settings;
   $('statGrid').textContent = `${g.cols} × ${g.rows} = ${(g.cols * g.rows).toLocaleString()} letters`;
   $('statLetter').textContent = `${g.cw.toFixed(2)} × ${g.ch.toFixed(2)} mm`;
-  $('statRange').textContent = m.range.compress ? `${pct(m.range.lo)}–${pct(m.range.hi)}` : 'as the image';
+  $('statRange').textContent = m.color ? `color error ΔE ${m.color.dE.toFixed(1)}` : m.range.compress ? `${pct(m.range.lo)}–${pct(m.range.hi)}` : 'as the image';
   $('statInk').textContent = pct(m.meanInk);
   const nw = m.nDark + m.nLight;
   $('statWarn').textContent = nw ? `${m.nDark.toLocaleString()} too dark, ${m.nLight.toLocaleString()} too light` : 'none';
@@ -704,9 +760,23 @@ function updateNotes() {
     : k > 1 ? `${Math.round(k * 100)}%: past the limit; dark areas get darker, but spaces inside letters close up and letters may join their neighbors.`
       : `At 100%, every space inside a letter stays at least ${s.letters.gap} mm open, and letters stay ${s.letters.gap} mm apart.`;
   const reach = m.reach.filter((r) => /[A-Za-z0-9]/.test(r.ch));
-  if (reach.length) {
+  if (reach.length && !m.color) {
     const lo = Math.min(...reach.map((r) => r.cMin)), hi = Math.max(...reach.map((r) => r.cMax));
     $('reachNote').textContent = `The letters of this text reach ${pct(lo)} to ${pct(hi)} ink; tones are fitted into ${pct(m.range.lo)}–${pct(m.range.hi)}, the range most of them reach.`;
+  } else if (m.color) {
+    $('reachNote').textContent = 'In color, each letter takes the weight its color needs on the background; Fit tones does not apply.';
+  }
+  $('exportNote').textContent = m.color
+    ? 'PDF and SVG are filled outlines: the background as one rectangle, each letter in its own sRGB color. No strokes, no fonts. The PDF is at true size.'
+    : 'PDF and SVG are filled outlines in 100% black only: no grays, no strokes, no fonts. The PDF is at true size.';
+  renderSwatches();
+  if (m.color) {
+    const mode = m.color.mode;
+    const what = mode === 'free' ? 'Every letter has its own ink, solved so that, from afar, it and the background mix to the image.'
+      : mode === 'palette' ? `Every letter is drawn in one of ${m.color.palette.length} inks, chosen per letter with its weight.`
+        : 'One ink on one background color; the weight of the letters does the rest.';
+    $('colorNote').textContent = `${what} Mean color error from afar: ΔE ${m.color.dE.toFixed(1)} (under about 3 is hard to see). ` +
+      (s.color.auto ? 'Colors are fitted to the image; edit a swatch to set your own.' : 'Using your colors; choose "Fitted to the image" to fit them again.');
   }
   $('spreadNote').textContent = s.print.spread
     ? `Ink spread ${s.print.spread} mm: every edge is drawn ${s.print.spread} mm inside, so it prints where it should.`

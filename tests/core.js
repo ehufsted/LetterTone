@@ -56,6 +56,12 @@ export function run() {
       t.unsupported.map(([c]) => c).join('') === '½★', `"${t.text}", unsupported ${t.unsupported.map(([c, n]) => c + '×' + n).join(' ')}`);
     const t2 = normalizeText('a ★ b', { caps: false, unsupported: 'replace', replaceWith: '?' }, sup);
     check('unsupported characters can be replaced instead', t2.text === 'a ? b', t2.text);
+    const tp = normalizeText('Shall I compare thee to a summer’s day? Rough—winds; “May” & 5€ / 18!\\x', { caps: true, stripPunct: true }, sup);
+    check('removing punctuation keeps letters, digits and spaces; dashes and slashes become spaces; nothing is reported unsupported',
+      tp.text === 'SHALL I COMPARE THEE TO A SUMMERS DAY ROUGH WINDS MAY 5 18 X' && tp.unsupported.length === 0, `"${tp.text}"`);
+    const tj = normalizeText('wait…what red,green rock&roll 3×4 3.5 1,000 summer’s O\'Neill', { caps: true, stripPunct: true }, sup);
+    check('marks between letters become spaces (× too, not the letter X); apostrophes and digit separators join',
+      tj.text === 'WAIT WHAT RED GREEN ROCK ROLL 3 4 35 1000 SUMMERS ONEILL', `"${tj.text}"`);
     const t3 = normalizeText('one  two\n\nthree', { caps: false, spaces: 'remove' }, sup);
     check('spaces can be removed; runs of white space count once', t3.text === 'onetwothree');
     const f = fillCells('AB', 7, 'repeat');
@@ -94,6 +100,14 @@ export function run() {
     let same = true;
     for (let i = 0; i < flatR.cellGlyph.length; i++) for (let k = flatR.offsets[i] + 1; k < flatR.offsets[i + 1]; k++) if (flatR.Rv[k] !== flatR.Rv[flatR.offsets[i]]) same = false;
     check('"per letter" gives each letter one radius throughout', same);
+    // diffusion off: every cell takes its own wanted tone, clamped to its character's reach
+    const nd = P.run({ ...s, letters: { diffuse: false } }).plan;
+    let own = true;
+    for (let i = 0; i < nd.achieved.length; i++) {
+      const gl = nd.glyphs[nd.cellGlyph[i]];
+      if (Math.abs(nd.achieved[i] - Math.min(gl.cMax, Math.max(gl.cMin, nd.target[i]))) > 1e-6) own = false;
+    }
+    check('with error diffusion off, every cell takes its own tone clamped to its reach (nothing passed on)', own);
     const cache1 = P.run(s), cache2 = P.run(s);
     check('an unchanged run reuses the cached plan', cache1.plan === cache2.plan);
     void MAP_X; void MAP_Y; void makePlan;

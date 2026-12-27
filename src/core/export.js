@@ -19,6 +19,7 @@ import { PdfDoc, PT_PER_MM, fmt, pdfString } from './pdf.js';
 import { PAPERS, CELL_ASPECT } from './layout.js';
 import { makePlan, MAP_X, MAP_Y } from './plan.js';
 import { APP_VERSION } from './project.js';
+import { encodeSRGB } from './tone.js';
 
 /** Fitting tolerance, mm. Half the 0.02 mm budget: at 0.02 the fits bulge
  *  enough to add up to 1% ink to a cell (measured); at 0.01, 0.25%. */
@@ -48,8 +49,9 @@ export function traceChunk(job) {
     for (const F of fitted) curves += F.segs.length;
     if (loopsOut) { loopsOut.push(fitted); return; }
     if (!fitted.length) return;
+    const fill = job.fills ? job.fills[q] : null;
     if (job.format === 'pdf') {
-      let s = '';
+      let s = fill ? `${fill.pdf} rg\n` : '';
       for (const F of fitted) {
         s += `${fmt(F.start[0])} ${fmt(F.start[1])} m\n`;
         for (const g of F.segs) {
@@ -69,7 +71,9 @@ export function traceChunk(job) {
         }
         d += 'Z';
       }
-      out.push(`<path d="${d}"/>\n`);
+      out.push(fill
+        ? `<path${fill.ink !== null ? ` class="ink-${fill.ink + 1}"` : ''} fill="${fill.svg}" d="${d}"/>\n`
+        : `<path d="${d}"/>\n`);
     }
   });
   return { text: out.join(''), curves, cells: job.cells.length, loops: loopsOut };
@@ -111,9 +115,32 @@ export function makeJobs(plan, g, chars, letters, format, { region = null, rowsP
     const Rv = new Float32Array(total);
     let p = 0;
     for (const s of parts) { Rv.set(s, p); p += s.length; }
-    jobs.push({ ...base, format, cells, offs: Int32Array.from(offs), Rv });
+    const job = { ...base, format, cells, offs: Int32Array.from(offs), Rv };
+    if (plan.color) job.fills = cells.map(({ c, r }) => fillOf(plan, r * g.cols + c));
+    jobs.push(job);
   }
   return jobs;
+}
+
+/** A cell's ink as PDF DeviceRGB operands and an SVG color (sRGB). */
+function fillOf(plan, i) {
+  const q = plan.color.inks.subarray(3 * i, 3 * i + 3);
+  const e = [...q].map((v) => encodeSRGB(v) / 255);
+  return {
+    pdf: e.map((v) => fmt(v, 4)).join(' '),
+    svg: '#' + e.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join(''),
+    ink: plan.color.cellInk ? plan.color.cellInk[i] : null,
+  };
+}
+
+/** An sRGB 0..1 triple as #rrggbb. */
+const hexOf = (e) => '#' + e.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+
+/** The plan's background as sRGB 0..1, or null for white paper. */
+export function backgroundOf(plan) {
+  if (!plan.color) return null;
+  const e = plan.color.paper.map((v) => encodeSRGB(v) / 255);
+  return e.every((v) => v > 0.998) ? null : e;
 }
 
 // ---------- PDF ----------
@@ -146,7 +173,8 @@ const label = (x, y, size, s, pageH) => `BT /F1 ${size} Tf ${fmt(x * K)} ${fmt((
  * @param opts   {print, chars, name}
  */
 export async function posterPDF(g, texts, opts, deflate) {
-  const { print = {}, chars = null, name = 'LetterTone poster' } = opts;
+  const { print = {}, chars = null, name = 'LetterTone poster', background = null } = opts;
+  const bgOp = background ? `${background.map((v) => fmt(v, 4)).join(' ')} rg\n` : '';
   const doc = new PdfDoc();
   const catalog = doc.ref(), pagesRef = doc.ref();
   const fonts = fontObjects(doc);
@@ -167,6 +195,7 @@ export async function posterPDF(g, texts, opts, deflate) {
         const L = TILE_MARGIN_MM, T = TILE_MARGIN_MM;
         let c = 'q\n';
         c += `${fmt(L * K)} ${fmt((ph - T - h) * K)} ${fmt(w * K)} ${fmt(h * K)} re W n\n`;
+        if (bgOp) c += `${bgOp}${fmt(L * K)} ${fmt((ph - T - h) * K)} ${fmt(w * K)} ${fmt(h * K)} re f\n`;
         // put poster point (x0, y0) at the region's top-left: the art maps
         // trim (0, 0) to page (0, H*K), so shift by (L - x0, (ph - T) - (H - y0))
         c += `1 0 0 1 ${fmt((L - x0) * K)} ${fmt((ph - T - g.H + y0) * K)} cm /Art Do Q\n`;
@@ -185,7 +214,8 @@ export async function posterPDF(g, texts, opts, deflate) {
   } else {
     const o = b + mk;
     const PW = g.W + 2 * o, PH = g.H + 2 * o;
-    let c = `q 1 0 0 1 ${fmt(o * K)} ${fmt(o * K)} cm /Art Do Q\n`;
+    let c = bgOp ? `q ${bgOp}${fmt((o - b) * K)} ${fmt((o - b) * K)} ${fmt((g.W + 2 * b) * K)} ${fmt((g.H + 2 * b) * K)} re f Q\n` : '';
+    c += `q 1 0 0 1 ${fmt(o * K)} ${fmt(o * K)} cm /Art Do Q\n`;
     if (mk) {
       c += '0 0 0 1 K 0.25 w\n';
       const gap = b + 2, len = MARKS_MM - 4;
@@ -219,13 +249,15 @@ export async function posterPDF(g, texts, opts, deflate) {
 }
 
 /** The poster as SVG, at true size in mm. */
-export function posterSVG(g, texts, { name = 'LetterTone poster' } = {}) {
+export function posterSVG(g, texts, { name = 'LetterTone poster', background = null, palette = null } = {}) {
   const b = g.bleed;
   const W = g.W + 2 * b, H = g.H + 2 * b;
   return `<?xml version="1.0" encoding="UTF-8"?>\n` +
     `<svg xmlns="http://www.w3.org/2000/svg" width="${fmt(W)}mm" height="${fmt(H)}mm" viewBox="${fmt(-b)} ${fmt(-b)} ${fmt(W)} ${fmt(H)}">\n` +
     `<title>${name.replace(/[<&]/g, '')}</title>\n` +
     (b ? `<!-- the trim is 0 0 ${fmt(g.W)} ${fmt(g.H)}; ${b} mm of bleed around it -->\n` : '') +
+    (background ? `<rect x="${fmt(-b)}" y="${fmt(-b)}" width="${fmt(W)}" height="${fmt(H)}" fill="${hexOf(background)}"/>\n` : '') +
+    (palette ? `<!-- inks: ${palette.map((h, k) => `ink-${k + 1} ${h}`).join(', ')} -->\n` : '') +
     `<g fill="#000" fill-rule="evenodd">\n${texts.join('')}</g>\n</svg>\n`;
 }
 
@@ -257,6 +289,8 @@ export async function testStripPDF(result, trace, deflate, { paper = 'A4', name 
   const ax = g.gx + c0 * g.cw, ay = g.gy + r0 * g.ch;
   const art = artObject(doc, g, g.H, cropTexts, [ax, ay, ax + nc * g.cw, ay + nr * g.ch]);
   const ox = M + (usable - nc * g.cw) / 2;
+  const bg = backgroundOf(plan);
+  if (bg) c += `q ${bg.map((v) => fmt(v, 4)).join(' ')} rg ${fmt(ox * K)} ${fmt((ph - cropTop - nr * g.ch) * K)} ${fmt(nc * g.cw * K)} ${fmt(nr * g.ch * K)} re f Q\n`;
   c += `q 1 0 0 1 ${fmt((ox - ax) * K)} ${fmt((ph - cropTop - g.H + ay) * K)} cm /Art Do Q\n`;
   c += label(M, cropTop + nr * g.ch + 4, 7, `Above: the middle of the poster at true size (columns ${c0 + 1}-${c0 + nc}, rows ${r0 + 1}-${r0 + nr}).`, ph);
 
