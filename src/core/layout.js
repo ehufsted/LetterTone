@@ -82,13 +82,32 @@ const PLAIN = {
  *  - accents are dropped (é -> e) and typographic marks made plain (’ -> ')
  *  - capitals mode upper-cases everything
  *  - all whitespace becomes single spaces; `spaces: 'remove'` drops them
+ *  - `stripPunct` removes punctuation and symbols without gluing words
+ *    together (see stripMarks), leaving letters, digits and spaces
  *  - anything else is unsupported: skipped, or replaced by `replaceWith`
  * @param supported  Set of the characters the skeleton set draws
  * @returns {{text: string, unsupported: Array<[char, count]>}}
  */
+/**
+ * Remove punctuation and symbols without gluing words together:
+ *  - apostrophes join (summer's -> summers)
+ *  - a period or comma between digits joins (3.5 -> 35, 1,000 -> 1000)
+ *  - any other run of marks between two letters or digits becomes a space
+ *    (red,green -> red green; wait…what -> wait what; rock&roll -> rock roll)
+ *  - marks anywhere else (before a space, at either end) just go
+ */
+function stripMarks(s) {
+  s = s.replace(/['‘’ʼ]/gu, '');
+  s = s.replace(/(?<=[\p{L}\p{N}])[\p{P}\p{S}]+(?=[\p{L}\p{N}])/gu, (m, off, str) =>
+    (/^[.,]$/.test(m) && /\p{N}/u.test(str[off - 1]) && /\p{N}/u.test(str[off + m.length]) ? '' : ' '));
+  return s.replace(/[\p{P}\p{S}]/gu, '');
+}
+
 export function normalizeText(raw, opts, supported) {
-  const { caps = true, spaces = 'dot', unsupported = 'skip', replaceWith = '?' } = opts;
+  const { caps = true, spaces = 'dot', unsupported = 'skip', replaceWith = '?', stripPunct = false } = opts;
   let s = String(raw || '');
+  // stripping comes BEFORE marks are made plain, or × would become the letter x
+  if (stripPunct) s = stripMarks(s);
   s = s.replace(/[‘-″«»‐-—−…×÷·•ßÆæŒœØøŁłÐðÞþı ]/g, (c) => PLAIN[c] ?? c);
   s = s.normalize('NFD').replace(/[̀-ͯ]/g, '');
   if (caps) s = s.toUpperCase();

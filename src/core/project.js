@@ -10,10 +10,11 @@ export const FORMAT = 'lettertone-project';
 export const FORMAT_VERSION = 1;
 
 export const DEFAULTS = {
-  image: { crop: { cx: 0.5, cy: 0.5, zoom: 1 }, brightness: 0, contrast: 0, midtones: 0, smoothing: 0.5, compress: true },
-  text: { text: '', fill: 'repeat', caps: true, spaces: 'dot', unsupported: 'skip', replaceWith: '?' },
+  image: { crop: { cx: 0.5, cy: 0.5, zoom: 1 }, brightness: 0, contrast: 0, midtones: 0, saturation: 0, smoothing: 0.5, compress: true },
+  text: { text: '', fill: 'repeat', caps: true, spaces: 'dot', unsupported: 'skip', replaceWith: '?', stripPunct: false },
   poster: { paper: 'A1', width: 594, height: 841, orientation: 'portrait', margin: 0, cellW: 3 },
-  letters: { set: 1, thinnest: 0.1, thickest: 1.5, gap: 0.2, legibility: 1, vary: 'within' },
+  letters: { set: 1, thinnest: 0.1, thickest: 1.5, gap: 0.2, legibility: 1, vary: 'within', diffuse: true },
+  color: { mode: 'black', auto: true, paper: '#ffffff', count: 4, inks: ['#1b2547', '#c8372d', '#1d4e9e', '#e8b923', '#2f7d4f', '#7a3e9d', '#e07b28', '#5c5c5c'] },
   print: { format: 'pdf', spread: 0, bleed: false, cropMarks: false, tile: 'off', overlap: 10, textLayer: false, pngDpi: 150, stripPaper: 'A4' },
 };
 
@@ -27,7 +28,8 @@ export function withDefaults(s = {}) {
     if (!src || typeof src !== 'object') continue;
     for (const k of Object.keys(out[g])) {
       if (src[k] === undefined) continue;
-      out[g][k] = typeof out[g][k] === 'object' && out[g][k] ? { ...out[g][k], ...src[k] } : src[k];
+      const d = out[g][k];
+      out[g][k] = d && typeof d === 'object' && !Array.isArray(d) ? { ...d, ...src[k] } : Array.isArray(d) ? [...src[k]] : src[k];
     }
   }
   return out;
@@ -39,7 +41,7 @@ export function serialize({ name, created, settings, image }) {
   return JSON.stringify({
     manifest: { format: FORMAT, formatVersion: FORMAT_VERSION, app: APP_VERSION, name: name || 'Untitled', created: created || now, modified: now },
     image: image ? { name: image.name, dataURL: image.dataURL, ...settings.image } : { ...settings.image },
-    text: settings.text, poster: settings.poster, letters: settings.letters, print: settings.print,
+    text: settings.text, poster: settings.poster, letters: settings.letters, color: settings.color, print: settings.print,
   }, null, 1);
 }
 
@@ -57,7 +59,7 @@ export function parse(text) {
   const { name: imName, dataURL, ...imageSettings } = j.image || {};
   return {
     name: m.name, created: m.created,
-    settings: withDefaults({ image: imageSettings, text: j.text, poster: j.poster, letters: j.letters, print: j.print }),
+    settings: withDefaults({ image: imageSettings, text: j.text, poster: j.poster, letters: j.letters, color: j.color, print: j.print }),
     image: dataURL ? { name: imName || 'image', dataURL } : null,
   };
 }

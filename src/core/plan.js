@@ -8,6 +8,8 @@
 //    its cell's tone, the shortfall goes to neighbors not yet set
 //    (Floyd-Steinberg weights). The carried error is capped, because in an
 //    area no character can reach it would otherwise grow without bound.
+//    Optional (letters.diffuse): off, each cell just takes the nearest tone
+//    its character reaches -- calmer texture, less faithful tone.
 // 4. Each cell's achieved coverage gives its base radius R0 from the table.
 //    "Within letters", each vertex then moves off R0 by the table's slope
 //    times how far the image under it is from the letter's own mean:
@@ -137,7 +139,9 @@ export function makePlan(g, chars, C, settings) {
     }
   }
 
-  // serpentine error diffusion over the cells
+  // serpentine error diffusion over the cells (letters.diffuse: false
+  // leaves every cell at its own clamped tone)
+  const diffuse = letters.diffuse !== false;
   const achieved = new Float32Array(n);
   const err = new Float32Array(n);
   for (let r = 0; r < g.rows; r++) {
@@ -150,7 +154,7 @@ export function makePlan(g, chars, C, settings) {
       const a = Math.min(gl.cMax, Math.max(gl.cMin, want));
       achieved[i] = a;
       const e = Math.max(-ERR_CAP, Math.min(ERR_CAP, want - a));
-      if (!e) continue;
+      if (!e || !diffuse) continue;
       const dx = ltr ? 1 : -1;
       const fwd = c + dx;
       if (fwd >= 0 && fwd < g.cols) err[i + dx] += e * 7 / 16;

@@ -168,3 +168,61 @@ export function coverageMap(luma, rect, mw, mh, image = {}, sigma = 0) {
   }
   return C;
 }
+
+/**
+ * Linear RGB and luminance of an RGBA image, for the color modes.
+ * Transparent pixels count as white paper.
+ * @returns {{w, h, Y, R, G, B}} Float32Arrays, linear 0..1
+ */
+export function linearRGB(img) {
+  const { width: w, height: h, data } = img;
+  const n = w * h, R = new Float32Array(n), G = new Float32Array(n), B = new Float32Array(n), Y = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const p = 4 * i, a = data[p + 3] / 255;
+    R[i] = LIN[data[p]] * a + (1 - a); G[i] = LIN[data[p + 1]] * a + (1 - a); B[i] = LIN[data[p + 2]] * a + (1 - a);
+    Y[i] = 0.2126 * R[i] + 0.7152 * G[i] + 0.0722 * B[i];
+  }
+  return { w, h, Y, R, G, B };
+}
+
+/**
+ * The wanted COLOR map: each linear channel resampled and smoothed like
+ * coverageMap, with the tone curve applied to every channel (it works on
+ * lightness, so on a gray it is exactly coverageMap's), then saturation.
+ * @returns {{R, G, B}} linear 0..1, mw x mh
+ */
+export function colorMaps(img, rect, mw, mh, image = {}, sigma = 0) {
+  const curve = toneCurve(image);
+  const lut = new Float32Array(1025);
+  for (let i = 0; i <= 1024; i++) lut[i] = curve(i / 1024);
+  const out = {};
+  for (const k of ['R', 'G', 'B']) {
+    const src = img[k] || img.Y;
+    const A = blur(resample(src, img.w, img.h, rect, mw, mh), mw, mh, sigma);
+    for (let i = 0; i < A.length; i++) {
+      const q = Math.max(0, Math.min(1, A[i])) * 1024, j = Math.min(1023, Math.floor(q)), f = q - j;
+      A[i] = lut[j] + (lut[j + 1] - lut[j]) * f;
+    }
+    out[k] = A;
+  }
+  saturate(out, image.saturation || 0);
+  return out;
+}
+
+/**
+ * Saturation, -1..1 (0: no change, -1: gray, 1: three times as colorful).
+ * Each color moves toward or away from the gray of its own luminance, in
+ * linear light, so the luminance (and with it everything black mode sees)
+ * stays put wherever no channel clips.
+ */
+export function saturate(maps, amount) {
+  if (!amount) return;
+  const f = amount < 0 ? 1 + amount : 1 + 2 * amount;
+  const { R, G, B } = maps;
+  for (let i = 0; i < R.length; i++) {
+    const y = 0.2126 * R[i] + 0.7152 * G[i] + 0.0722 * B[i];
+    R[i] = Math.max(0, Math.min(1, y + f * (R[i] - y)));
+    G[i] = Math.max(0, Math.min(1, y + f * (G[i] - y)));
+    B[i] = Math.max(0, Math.min(1, y + f * (B[i] - y)));
+  }
+}

@@ -95,42 +95,78 @@ export function renderCoverage(plan, g, kit, view, opts = {}) {
 }
 
 /**
- * The view as RGBA: ink black on white paper, off-paper transparent.
+ * Linear RGB of a coverage raster: each pixel mixes the background and its
+ * cell's ink by coverage. Black ink on white paper unless the plan has color.
+ * Off-paper pixels (NaN coverage) come back NaN.
+ */
+function colorize(plan, g, view, cov) {
+  const { w, h } = view;
+  const col = plan.color;
+  const P = col ? col.paper : [1, 1, 1], inks = col ? col.inks : null;
+  const out = new Float32Array(3 * w * h);
+  for (let py = 0; py < h; py++) {
+    const y = view.y0 + (py + 0.5) * view.mpp;
+    const r = Math.floor((y - g.gy) / g.ch);
+    for (let px = 0; px < w; px++) {
+      const i = py * w + px, c = cov[i];
+      if (Number.isNaN(c)) { out[3 * i] = NaN; continue; }
+      let q0 = 0, q1 = 0, q2 = 0;
+      if (inks && c > 0) {
+        const x = view.x0 + (px + 0.5) * view.mpp;
+        const cc = Math.floor((x - g.gx) / g.cw);
+        if (cc >= 0 && r >= 0 && cc < g.cols && r < g.rows) {
+          const k = 3 * (r * g.cols + cc);
+          q0 = inks[k]; q1 = inks[k + 1]; q2 = inks[k + 2];
+        }
+      }
+      out[3 * i] = (1 - c) * P[0] + c * q0; out[3 * i + 1] = (1 - c) * P[1] + c * q1; out[3 * i + 2] = (1 - c) * P[2] + c * q2;
+    }
+  }
+  return out;
+}
+
+/**
+ * The view as RGBA: the letters' ink on the background (black on white
+ * unless the plan has color), off-paper transparent.
  * @param opts.warn      tint cells whose tone the letters cannot reach
  * @param opts.squintMm  blur by this sigma (mm) to show the poster from afar
  */
 export function renderView(plan, g, kit, view, opts = {}) {
-  let cov, w = view.w, h = view.h;
+  const w = view.w, h = view.h;
+  let rgb;
   const sigPx = (opts.squintMm || 0) / view.mpp;
   if (sigPx > 0.3) {
     // blur at a scale where sigma is a few pixels, then enlarge
     const f = Math.max(1, Math.floor(sigPx / 3));
     const sw = Math.max(1, Math.ceil(w / f)), sh = Math.max(1, Math.ceil(h / f));
-    const small = renderCoverage(plan, g, kit, { ...view, mpp: view.mpp * f, w: sw, h: sh }, opts);
-    const mask = small.map((v) => (Number.isNaN(v) ? 1 : 0));
-    const filled = small.map((v) => (Number.isNaN(v) ? 0 : v));
-    const b = blur(filled, sw, sh, sigPx / f);
-    cov = new Float32Array(w * h);
+    const sv = { ...view, mpp: view.mpp * f, w: sw, h: sh };
+    const small = colorize(plan, g, sv, renderCoverage(plan, g, kit, sv, opts));
+    const off = new Uint8Array(sw * sh);
+    for (let i = 0; i < sw * sh; i++) off[i] = Number.isNaN(small[3 * i]) ? 1 : 0;
+    const P = plan.color ? plan.color.paper : [1, 1, 1];
+    const chans = [0, 1, 2].map((k) => blur(Float32Array.from({ length: sw * sh }, (_, i) => (off[i] ? P[k] : small[3 * i + k])), sw, sh, sigPx / f));
+    rgb = new Float32Array(3 * w * h);
     for (let y = 0; y < h; y++) {
       const fy = Math.min(sh - 1, Math.max(0, (y + 0.5) / f - 0.5)), y0 = Math.floor(fy), y1 = Math.min(sh - 1, y0 + 1), ty = fy - y0;
       for (let x = 0; x < w; x++) {
         const fx = Math.min(sw - 1, Math.max(0, (x + 0.5) / f - 0.5)), x0 = Math.floor(fx), x1 = Math.min(sw - 1, x0 + 1), tx = fx - x0;
-        const near = Math.min(sh - 1, Math.floor(y / f)) * sw + Math.min(sw - 1, Math.floor(x / f));
-        if (mask[near]) { cov[y * w + x] = NaN; continue; }
-        cov[y * w + x] = (b[y0 * sw + x0] * (1 - tx) + b[y0 * sw + x1] * tx) * (1 - ty) +
-          (b[y1 * sw + x0] * (1 - tx) + b[y1 * sw + x1] * tx) * ty;
+        const i = y * w + x;
+        if (off[Math.min(sh - 1, Math.floor(y / f)) * sw + Math.min(sw - 1, Math.floor(x / f))]) { rgb[3 * i] = NaN; continue; }
+        for (let k = 0; k < 3; k++) {
+          const b = chans[k];
+          rgb[3 * i + k] = (b[y0 * sw + x0] * (1 - tx) + b[y0 * sw + x1] * tx) * (1 - ty) + (b[y1 * sw + x0] * (1 - tx) + b[y1 * sw + x1] * tx) * ty;
+        }
       }
     }
   } else {
-    cov = renderCoverage(plan, g, kit, view, opts);
+    rgb = colorize(plan, g, view, renderCoverage(plan, g, kit, view, opts));
   }
   const rgba = new Uint8ClampedArray(w * h * 4);
   const warn = opts.warn ? plan.warn : null;
+  const enc = (v) => ENC[Math.round(Math.min(1, Math.max(0, v)) * 1024)];
   for (let i = 0; i < w * h; i++) {
-    const c = cov[i];
-    if (Number.isNaN(c)) continue;
-    const v = ENC[Math.round((1 - Math.min(1, Math.max(0, c))) * 1024)];
-    let r = v, gg = v, b = v;
+    if (Number.isNaN(rgb[3 * i])) continue;
+    let r = enc(rgb[3 * i]), gg = enc(rgb[3 * i + 1]), b = enc(rgb[3 * i + 2]);
     if (warn) {
       const x = view.x0 + ((i % w) + 0.5) * view.mpp, y = view.y0 + (((i / w) | 0) + 0.5) * view.mpp;
       const cc = Math.floor((x - g.gx) / g.cw), rr = Math.floor((y - g.gy) / g.ch);

@@ -24,14 +24,18 @@ Work down the panel, or jump to any group; every change updates the preview.
 1. **Image.** Drop an image or click to choose one. *Move the crop…* (or the
    *Crop* view) drags the crop, and the wheel zooms it. *Brightness*,
    *Contrast* and *Midtones* work on lightness. *Smoothing* blurs detail the
-   letters cannot follow. *Fit tones* compresses the image into the range most
+   letters cannot follow. *Saturation* (color modes only) makes colors stronger
+   or grayer at the same lightness. *Fit tones* compresses the image into the range most
    of the text's letters can reach.
 2. **Text.** Paste it or load a `.txt`.
    - *Fill*: *Repeat* fills the poster. *Fit once* sizes the letters so the
      text fits exactly once. *Once, cut off* keeps your letter size and offers
      the size that would fit.
    - *Letters*: all capitals or as typed. *Spaces*: a dot that can grow,
-     blank, or removed.
+     blank, or removed. *Remove punctuation and symbols* leaves only letters,
+     digits and spaces. A mark between two words becomes a space (red,green
+     -> RED GREEN); apostrophes and digit separators join (summer's ->
+     SUMMERS, 1,000 -> 1000).
    - Accents are dropped and curly quotes made plain. Anything else the
      letters do not include is listed, and you can skip or replace it.
 3. **Poster.** A and US paper sizes or custom, orientation, margins, and the
@@ -43,15 +47,34 @@ Work down the panel, or jump to any group; every change updates the preview.
    - *Legibility limit* at 100% keeps every space inside a letter, and
      between letters, at least the smallest gap. Below 100% letters stay
      lighter and more open; above it, darks get darker and letters close up.
+   - *Error diffusion* (on by default) passes what a letter cannot reach to
+     the letters around it, so areas keep their overall tone or color. Off,
+     each letter just takes the nearest tone it can reach: a calmer, more even
+     texture, but tones beyond the letters' reach are lost.
    - *Show every letter at five weights* opens the *Letters* view.
-5. **Export.**
+5. **Color.** *Ink* is one of:
+   - *Black on white*, the default.
+   - *Letters in color*: one background color, and every letter in its own
+     ink, solved so that from afar letter and background mix to the image.
+   - *Limited palette*: the same with 2–8 inks, each letter in one of them.
+     This is the mode for screen printing or several plotter pens.
+   - *Duotone*: one ink on one background color.
+
+   *Colors* are either *Fitted to the image* (background and inks chosen for
+   the least color error) or *My own*. Editing any swatch switches to your own
+   colors, starting from the fitted ones. The note gives the mean color error
+   from afar (ΔE; under about 3 is hard to see). Dark images get dark
+   backgrounds with light letters, and light images the reverse.
+6. **Export.**
    - *Print test…* makes one A4 or Letter page at true size: a crop of the
      poster, a gray ramp drawn in letters, a ladder of fine lines and gaps,
      and a 100 mm ruler. Choose the widest gap that closed up under *Widest
      closed gap*. Every edge is then drawn thinner by half of it (the ink
      spread).
    - *Export poster* writes:
-     - PDF: 100% black only, filled outlines, true size; optional bleed, crop
+     - PDF: filled outlines at true size. In black mode it is 100% black only;
+       in color the background is one rectangle and each letter has its own
+       sRGB fill. Optional bleed, crop
        marks, an invisible selectable text layer, or tiling on A4 or Letter
        with overlap and alignment marks.
      - SVG: for editing.

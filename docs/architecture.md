@@ -86,6 +86,40 @@ edge − margin), with ink where f > 0.
   centerline (length-weighted). The deviations cancel to first order, so the
   cell keeps its planned coverage.
 
+## Color
+
+`core/color.js`. Seen from afar, every cell mixes the background P and its
+letter's ink Q by coverage a, in linear light: `(1 − a) P + a Q`.
+
+- **Letters in color.** For a target T, the ink `Q = (T − (1 − a) P) / a`
+  reproduces it exactly once a reaches `aNeed(T, P)`, the least coverage that
+  keeps Q in gamut. On white, aNeed is 1 − the darkest channel; on black, the
+  lightest channel. The map of aNeed goes through the ordinary makePlan, so
+  diffusion, limits and variation within letters all apply. Inks are then
+  solved per cell from the achieved coverage, and the color left over passes
+  to neighbors (vector Floyd–Steinberg).
+- **The background** is searched over a 6×6×6 sRGB grid, then refined
+  locally. Each candidate is scored by the error of cells whose aNeed exceeds
+  their letter's reach, plus a small charge per unit of coverage, because
+  thin letters on a matching ground read best. 1,500 sample cells are enough
+  for a stable fit.
+- **Palettes and duotone** (one ink) are fitted k-means style. Each sample
+  cell gets its best ink, with coverage from a least-squares projection
+  clamped to its reach; then each ink and the background are refitted by
+  least squares, 12 rounds. The fit starts three ways (from the best free
+  background, and from the image's darkest and lightest colors either way
+  round) and keeps the fit with the least ΔE, because k-means finds local
+  optima. Letters then take inks with vector error diffusion. The coverage
+  map is each sample projected onto its cell's ink.
+- **Rendering and files.** `render.js` colorizes coverage per cell before the
+  squint blur, so blur mixes light. The PDF and SVG paint the background as
+  one rectangle, then each letter with its own sRGB fill. Palette SVGs give
+  each path an `ink-N` class, for separations. The test strip stays black,
+  apart from the background behind its crop, because it calibrates the ink
+  spread.
+- **Fit tones** does not apply in color: coverage there is set by color, not
+  squeezed into a range.
+
 ## Export
 
 - **Jobs.** Rows are cut into plain-data jobs, traced in parallel, and joined

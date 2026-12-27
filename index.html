@@ -122,6 +122,10 @@
   .name { font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
   .chip { border: 1px solid var(--warn); color: var(--warn); border-radius: 4px; padding: 0 5px; font: 12px ui-monospace, Consolas, monospace; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+  .swatch { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; color: var(--dim); }
+  .swatch input[type=color] { width: 40px; height: 28px; padding: 0 2px; border: 1px solid var(--line); border-radius: 4px; background: #12131a; cursor: pointer; }
+  .swatch.paper input[type=color] { width: 56px; }
   progress { width: 100%; height: 10px; accent-color: var(--accent); }
 
   footer {
@@ -194,6 +198,11 @@
           <input type="range" id="midtones" min="-100" max="100" step="1" value="0">
           <span class="val" id="midtonesVal">0</span>
         </div>
+        <div class="row" title="Colors only: black on white uses lightness alone">
+          <label for="saturation">Saturation</label>
+          <input type="range" id="saturation" min="-100" max="100" step="1" value="0">
+          <span class="val" id="saturationVal">0</span>
+        </div>
         <div class="row">
           <label for="smoothing">Smoothing</label>
           <input type="range" id="smoothing" min="0" max="3" step="0.05" value="0.5">
@@ -237,6 +246,7 @@
             <option value="remove">Removed</option>
           </select>
         </div>
+        <label class="check"><input type="checkbox" id="stripPunct"> Remove punctuation and symbols</label>
         <div class="group" id="unsupportedGroup" hidden>
           <p class="note warn" id="unsupportedNote"></p>
           <div class="chips" id="unsupportedChips"></div>
@@ -326,13 +336,44 @@
           <span class="val" id="legibilityVal">100%</span>
         </div>
         <p class="note" id="legibilityNote"></p>
+        <label class="check" title="Where a letter cannot reach its tone or color, pass the difference on to the letters around it"><input type="checkbox" id="diffuse" checked> Error diffusion: pass what a letter cannot reach to its neighbors</label>
         <p class="note" id="reachNote"></p>
         <div class="buttons"><button class="mini" id="showSpecimen">Show every letter at five weights</button></div>
       </div>
     </details>
 
     <details open>
-      <summary><span class="step">5</span> Export</summary>
+      <summary><span class="step">5</span> Color</summary>
+      <div class="body">
+        <div class="row">
+          <label for="colorMode">Ink</label>
+          <select id="colorMode">
+            <option value="black">Black on white</option>
+            <option value="free">Letters in color</option>
+            <option value="palette">Limited palette</option>
+            <option value="duotone">Duotone</option>
+          </select>
+        </div>
+        <div class="group" id="colorGroup" hidden>
+          <div class="row">
+            <label>Colors</label>
+            <div class="seg" id="colorAutoSeg" role="group" aria-label="How colors are chosen">
+              <button data-auto="auto" aria-pressed="true">Fitted to the image</button>
+              <button data-auto="custom" aria-pressed="false">My own</button>
+            </div>
+          </div>
+          <div class="row" id="countRow" hidden>
+            <label for="inkCount">Inks</label>
+            <input type="number" id="inkCount" min="2" max="8" step="1" value="4">
+          </div>
+          <div class="swatches" id="swatches"></div>
+          <p class="note" id="colorNote"></p>
+        </div>
+      </div>
+    </details>
+
+    <details open>
+      <summary><span class="step">6</span> Export</summary>
       <div class="body">
         <div class="row">
           <label for="stripPaper">Test strip</label>
@@ -386,7 +427,7 @@
           <progress id="progress" max="1" value="0"></progress>
           <p class="note" id="progressNote" aria-live="polite"></p>
         </div>
-        <p class="note">PDF and SVG are filled outlines in 100% black only: no grays, no strokes, no fonts. The PDF is at true size.</p>
+        <p class="note" id="exportNote">PDF and SVG are filled outlines in 100% black only: no grays, no strokes, no fonts. The PDF is at true size.</p>
       </div>
     </details>
   </aside>

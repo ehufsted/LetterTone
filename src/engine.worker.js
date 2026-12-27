@@ -3,7 +3,7 @@
 // exports over a pool of tracer workers.
 //
 // Messages in:
-//   {type:'image', luma}                 linear luminance {w, h, Y}
+//   {type:'image', luma}                 linear {w, h, Y, R, G, B}
 //   {type:'update', id, settings}        replan; answers 'plan'
 //   {type:'render', id, view, opts}      answers 'pixels' (RGBA, transferred)
 //   {type:'specimen', id, settings, w, h} every character at five weights
@@ -14,7 +14,8 @@
 
 import { Pipeline } from './pipeline.js';
 import { renderKit, renderView } from './core/render.js';
-import { makeJobs, traceChunk, posterPDF, posterSVG, testStripPDF } from './core/export.js';
+import { makeJobs, traceChunk, posterPDF, posterSVG, testStripPDF, backgroundOf } from './core/export.js';
+import { linearToHex } from './core/color.js';
 import { browserDeflate } from './core/pdf.js';
 import { encodeSRGB } from './core/tone.js';
 import { charsOf } from './core/skeletons.js';
@@ -32,10 +33,16 @@ function summarize(r) {
   // the wanted image, as the letters aim for it (after tones and compression)
   const { C, w, h } = plan.map;
   const px = new Uint8ClampedArray(w * h * 4);
+  const rgb = plan.mapRGB;
   for (let i = 0; i < w * h; i++) {
-    const v = encodeSRGB(1 - C[i]);
-    px[4 * i] = px[4 * i + 1] = px[4 * i + 2] = v; px[4 * i + 3] = 255;
+    if (rgb) { px[4 * i] = encodeSRGB(rgb.R[i]); px[4 * i + 1] = encodeSRGB(rgb.G[i]); px[4 * i + 2] = encodeSRGB(rgb.B[i]); }
+    else { const v = encodeSRGB(1 - C[i]); px[4 * i] = px[4 * i + 1] = px[4 * i + 2] = v; }
+    px[4 * i + 3] = 255;
   }
+  const color = plan.color ? {
+    mode: plan.color.mode, paper: linearToHex(plan.color.paper), dE: plan.color.dE,
+    palette: plan.color.palette ? plan.color.palette.map(linearToHex) : null,
+  } : null;
   // reach of the characters in use, for the Letters note
   const reach = plan.glyphs.filter((gl) => !gl.empty).map((gl, k) => ({ ch: gl.ch, cMin: gl.cMin, cMax: gl.cMax, count: plan.counts[k] }));
   let ink = 0;
@@ -43,7 +50,7 @@ function summarize(r) {
   return {
     g: { W: g.W, H: g.H, bleed: g.bleed, cw: g.cw, ch: g.ch, cols: g.cols, rows: g.rows, gx: g.gx, gy: g.gy, unit: g.unit, area: g.area },
     info, range: plan.range, nDark: plan.nDark, nLight: plan.nLight, reach,
-    meanInk: ink / plan.achieved.length, lim: plan.lim,
+    meanInk: ink / plan.achieved.length, lim: plan.lim, color,
     target: { w, h, data: px },
   };
 }
@@ -122,9 +129,9 @@ async function doExport(msg) {
     progress(0.92, 'writing the file');
     const texts = res.map((x) => x.text);
     if (fmtName === 'svg') {
-      bytes = new TextEncoder().encode(posterSVG(r.g, texts, { name })); mime = 'image/svg+xml'; ext = 'svg';
+      bytes = new TextEncoder().encode(posterSVG(r.g, texts, { name, background: backgroundOf(r.plan), palette: r.plan.color && r.plan.color.palette ? r.plan.color.palette.map(linearToHex) : null })); mime = 'image/svg+xml'; ext = 'svg';
     } else {
-      bytes = await posterPDF(r.g, texts, { print: r.s.print, chars: r.chars, name }, browserDeflate());
+      bytes = await posterPDF(r.g, texts, { print: r.s.print, chars: r.chars, name, background: backgroundOf(r.plan) }, browserDeflate());
       mime = 'application/pdf'; ext = 'pdf';
     }
   }

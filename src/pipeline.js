@@ -5,18 +5,20 @@
 
 import { charsOf } from './core/skeletons.js';
 import { grid, fitCellWidth, normalizeText, fillCells } from './core/layout.js';
-import { planCrop, coverageMap } from './core/tone.js';
+import { planCrop, coverageMap, colorMaps } from './core/tone.js';
 import { makePlan, MAP_X, MAP_Y } from './core/plan.js';
+import { makeColorPlan } from './core/color.js';
 import { withDefaults } from './core/project.js';
 
 export { withDefaults };
 
 /** A blank white image, for when there is none yet. */
-export const WHITE = { w: 1, h: 1, Y: new Float32Array([1]) };
+export const WHITE = { w: 1, h: 1, Y: new Float32Array([1]), R: new Float32Array([1]), G: new Float32Array([1]), B: new Float32Array([1]) };
 
 export class Pipeline {
   constructor() { this.cache = {}; this.lumaId = 0; this.luma = WHITE; }
 
+  /** @param luma {w, h, Y} linear luminance, with R, G, B (linear) for the color modes */
   setImage(luma) { this.luma = luma || WHITE; this.lumaId++; this.cache = {}; }
 
   /**
@@ -54,9 +56,16 @@ export class Pipeline {
       this.cache.planKey = null;
       this.timing.map = performance.now() - t; t = performance.now();
     }
-    const planKey = JSON.stringify([mapKey, s.text, s.letters, s.print.spread]);
+    const colorMode = s.color.mode !== 'black';
+    if (colorMode && this.cache.rgbKey !== mapKey) {
+      const sigma = (s.image.smoothing || 0) / (g.cw / MAP_X);
+      this.cache.rgb = colorMaps(this.luma, crop, mw, mh, s.image, sigma);
+      this.cache.rgbKey = mapKey;
+      this.timing.colorMaps = performance.now() - t; t = performance.now();
+    }
+    const planKey = JSON.stringify([mapKey, s.text, s.letters, s.print.spread, colorMode ? s.color : null]);
     if (this.cache.planKey !== planKey) {
-      this.cache.plan = makePlan(g, chars, this.cache.map, s);
+      this.cache.plan = colorMode ? makeColorPlan(g, chars, this.cache.rgb, s) : makePlan(g, chars, this.cache.map, s);
       this.cache.planKey = planKey;
       this.timing.plan = performance.now() - t;
     }

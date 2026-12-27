@@ -5,11 +5,13 @@ import { reset, say, getTally } from './runner.js';
 import * as glyphs from './core.glyphs.js';
 import * as exporter from './export.js';
 import * as core from './core.js';
+import * as color from './color.js';
 
 export const SECTIONS = [
   ['core.glyphs', glyphs],
   ['core', core],
   ['export', exporter],
+  ['color', color],
 ];
 
 /** Headless: run every section (or those named). */
