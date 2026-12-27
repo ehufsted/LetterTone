@@ -1,0 +1,28 @@
+// The ordered section list. Order is part of the contract: the transcript is
+// diffed between runs, so a reordering reads as a change.
+
+import { reset, say, getTally } from './runner.js';
+import * as glyphs from './core.glyphs.js';
+import * as exporter from './export.js';
+import * as core from './core.js';
+
+export const SECTIONS = [
+  ['core.glyphs', glyphs],
+  ['core', core],
+  ['export', exporter],
+];
+
+/** Headless: run every section (or those named). */
+export async function runAll(only = null) {
+  reset();
+  for (const [name, mod] of SECTIONS) {
+    if (only && !only.includes(name)) continue;
+    await mod.run();
+  }
+  summary();
+}
+
+export function summary() {
+  const t = getTally();
+  say(`<h2>Summary</h2><p class="${t.fail ? 'fail' : 'pass'}">${t.pass} passed, ${t.fail} failed</p>`);
+}

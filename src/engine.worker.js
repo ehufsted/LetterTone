@@ -1,0 +1,202 @@
+// The engine: all heavy work, off the main thread. Holds the image and the
+// current plan; answers render requests for the preview and the loupe; runs
+// exports over a pool of tracer workers.
+//
+// Messages in:
+//   {type:'image', luma}                 linear luminance {w, h, Y}
+//   {type:'update', id, settings}        replan; answers 'plan'
+//   {type:'render', id, view, opts}      answers 'pixels' (RGBA, transferred)
+//   {type:'specimen', id, settings, w, h} every character at five weights
+//   {type:'export', id, kind, name}      kind: pdf | svg | png | strip;
+//                                        answers 'progress'..., then 'file'
+//   {type:'cancel', id}                  stop that export; answers 'cancelled'
+// Every answer carries the request's id; the app drops stale ones.
+
+import { Pipeline } from './pipeline.js';
+import { renderKit, renderView } from './core/render.js';
+import { makeJobs, traceChunk, posterPDF, posterSVG, testStripPDF } from './core/export.js';
+import { browserDeflate } from './core/pdf.js';
+import { encodeSRGB } from './core/tone.js';
+import { charsOf } from './core/skeletons.js';
+import { makePlan, MAP_X, MAP_Y, glyphInfo } from './core/plan.js';
+
+const pipe = new Pipeline();
+let cur = null;        // last pipeline result
+let kit = null;        // render templates for cur.plan
+const exports = new Map();   // id -> {pool, cancelled}
+
+const post = (msg, transfer) => self.postMessage(msg, transfer || []);
+
+function summarize(r) {
+  const { g, plan, info } = r;
+  // the wanted image, as the letters aim for it (after tones and compression)
+  const { C, w, h } = plan.map;
+  const px = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    const v = encodeSRGB(1 - C[i]);
+    px[4 * i] = px[4 * i + 1] = px[4 * i + 2] = v; px[4 * i + 3] = 255;
+  }
+  // reach of the characters in use, for the Letters note
+  const reach = plan.glyphs.filter((gl) => !gl.empty).map((gl, k) => ({ ch: gl.ch, cMin: gl.cMin, cMax: gl.cMax, count: plan.counts[k] }));
+  let ink = 0;
+  for (const a of plan.achieved) ink += a;
+  return {
+    g: { W: g.W, H: g.H, bleed: g.bleed, cw: g.cw, ch: g.ch, cols: g.cols, rows: g.rows, gx: g.gx, gy: g.gy, unit: g.unit, area: g.area },
+    info, range: plan.range, nDark: plan.nDark, nLight: plan.nLight, reach,
+    meanInk: ink / plan.achieved.length, lim: plan.lim,
+    target: { w, h, data: px },
+  };
+}
+
+function poolSize() { return Math.max(1, Math.min(8, (self.navigator.hardwareConcurrency || 4) - 1)); }
+
+/** Run jobs over a fresh pool of tracers; resolves with results in job order. */
+function runPool(jobs, ex, onDone) {
+  return new Promise((resolve, reject) => {
+    const n = Math.min(poolSize(), jobs.length) || 1;
+    const workers = [];
+    const results = new Array(jobs.length);
+    let next = 0, done = 0;
+    ex.pool = workers;
+    const feed = (w) => {
+      if (next >= jobs.length) return;
+      const id = next++;
+      w.postMessage({ id, job: jobs[id] });
+    };
+    for (let k = 0; k < n; k++) {
+      const w = new Worker(new URL('./tracer.worker.js', import.meta.url), { type: 'module' });
+      w.onmessage = (ev) => {
+        const m = ev.data;
+        if (m.error) { workers.forEach((x) => x.terminate()); reject(new Error(m.error)); return; }
+        results[m.id] = m;
+        done++;
+        onDone(done, jobs.length);
+        if (done === jobs.length) { workers.forEach((x) => x.terminate()); resolve(results); return; }
+        feed(w);
+      };
+      w.onerror = (e) => { workers.forEach((x) => x.terminate()); reject(new Error(e.message || 'tracer failed')); };
+      workers.push(w);
+      feed(w);
+    }
+  });
+}
+
+async function doExport(msg) {
+  const ex = { pool: null, cancelled: false };
+  exports.set(msg.id, ex);
+  const r = cur;
+  const name = msg.name || 'LetterTone poster';
+  const progress = (f, stage) => { if (!ex.cancelled) post({ type: 'progress', id: msg.id, f, stage }); };
+  const trace = (jobs, from = 0, span = 1) => (typeof Worker === 'undefined'
+    ? Promise.resolve(jobs.map(traceChunk))
+    : runPool(jobs, ex, (d, n) => progress(from + span * d / n, 'tracing letters')));
+  let bytes, mime, ext;
+  const t0 = performance.now();
+  let curves = 0;
+  if (msg.kind === 'png') {
+    const dpi = r.s.print.pngDpi || 150, mpp = 25.4 / dpi;
+    const w = Math.round(r.g.W / mpp), h = Math.round(r.g.H / mpp);
+    const k2 = renderKit(r.plan);
+    const canvas = new OffscreenCanvas(w, h), ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+    const strip = 256;
+    for (let y = 0; y < h; y += strip) {
+      if (ex.cancelled) return;
+      const sh = Math.min(strip, h - y);
+      const px = renderView(r.plan, r.g, k2, { x0: 0, y0: y * mpp, mpp, w, h: sh }, {});
+      ctx.putImageData(new ImageData(px, w, sh), 0, y);
+      progress(Math.min(1, (y + sh) / h), 'drawing pixels');
+      await new Promise((res) => setTimeout(res, 0));
+    }
+    const blob = await canvas.convertToBlob({ type: 'image/png' });
+    bytes = new Uint8Array(await blob.arrayBuffer()); mime = 'image/png'; ext = 'png';
+  } else if (msg.kind === 'strip') {
+    bytes = await testStripPDF(r, (jobs) => trace(jobs, 0, 0.5), browserDeflate(), { paper: r.s.print.stripPaper || 'A4', name });
+    mime = 'application/pdf'; ext = 'test-strip.pdf';
+  } else {
+    const fmtName = msg.kind === 'svg' ? 'svg' : 'pdf';
+    const jobs = makeJobs(r.plan, r.g, r.chars, r.s.letters, fmtName, { rowsPerJob: 4 });
+    const res = await trace(jobs, 0, 0.9);
+    if (ex.cancelled) return;
+    curves = res.reduce((s, x) => s + x.curves, 0);
+    progress(0.92, 'writing the file');
+    const texts = res.map((x) => x.text);
+    if (fmtName === 'svg') {
+      bytes = new TextEncoder().encode(posterSVG(r.g, texts, { name })); mime = 'image/svg+xml'; ext = 'svg';
+    } else {
+      bytes = await posterPDF(r.g, texts, { print: r.s.print, chars: r.chars, name }, browserDeflate());
+      mime = 'application/pdf'; ext = 'pdf';
+    }
+  }
+  if (ex.cancelled) return;
+  exports.delete(msg.id);
+  post({ type: 'file', id: msg.id, bytes, mime, ext, seconds: (performance.now() - t0) / 1000, curves, cells: r.g.cols * r.g.rows }, [bytes.buffer]);
+}
+
+/** Every character in rows at five weights, from thinnest to thickest. */
+function specimen(msg) {
+  const r = pipe.run(msg.settings);
+  const set = r.s.letters.set || 1;
+  const chars = charsOf(set);
+  const steps = 5, perRow = 24;
+  const lines = Math.ceil(chars.length / perRow);
+  const cols = perRow, rows = lines * steps + (steps - 1);
+  const g = { ...r.g, cols, rows, gx: 0, gy: 0, W: cols * r.g.cw, H: rows * r.g.ch, bleed: 0 };
+  const cells = [], C = new Float32Array(cols * MAP_X * rows * MAP_Y);
+  const lim = r.plan.lim;
+  const infos = new Map();
+  const infoOf = (ch) => { if (!infos.has(ch)) infos.set(ch, glyphInfo(ch, set, lim)); return infos.get(ch); };
+  for (let row = 0; row < rows; row++) {
+    const block = Math.floor(row / (lines + 1)), line = row % (lines + 1);
+    for (let c = 0; c < cols; c++) {
+      const k = line * perRow + c;
+      const ch = line < lines && k < chars.length ? chars[k] : ' ';
+      cells.push(line < lines ? ch : ' ');
+      // weight: a fraction of the way from each character's own lightest to darkest
+      const info = infoOf(ch);
+      const f = block / (steps - 1);
+      const v = line < lines ? info.cMin + f * (info.cMax - info.cMin) : 0;
+      for (let y = 0; y < MAP_Y; y++) for (let x = 0; x < MAP_X; x++) C[(row * MAP_Y + y) * cols * MAP_X + c * MAP_X + x] = v;
+    }
+  }
+  const s = { ...r.s, image: { ...r.s.image, compress: false }, text: { ...r.s.text, spaces: 'blank' }, letters: { ...r.s.letters, vary: 'letter' } };
+  const plan = makePlan(g, cells, C, s);
+  const k2 = renderKit(plan);
+  const mpp = Math.max(g.W / msg.w, g.H / msg.h);
+  const w = Math.ceil(g.W / mpp), h = Math.ceil(g.H / mpp);
+  const px = renderView(plan, g, k2, { x0: 0, y0: 0, mpp, w, h }, {});
+  post({ type: 'pixels', id: msg.id, w, h, data: px, specimen: true }, [px.buffer]);
+}
+
+self.onmessage = async (ev) => {
+  const msg = ev.data;
+  try {
+    if (msg.type === 'image') { pipe.setImage(msg.luma); return; }
+    if (msg.type === 'update') {
+      const t0 = performance.now();
+      cur = pipe.run(msg.settings);
+      const t1 = performance.now();
+      kit = renderKit(cur.plan);
+      const sum = summarize(cur);
+      sum.ms = performance.now() - t0;
+      sum.timing = { ...pipe.timing, pipeline: t1 - t0, kit: performance.now() - t1 };
+      post({ type: 'plan', id: msg.id, ...sum }, [sum.target.data.buffer]);
+      return;
+    }
+    if (msg.type === 'render') {
+      if (!cur) return;
+      const px = renderView(cur.plan, cur.g, kit, msg.view, msg.opts || {});
+      post({ type: 'pixels', id: msg.id, kind: msg.kind, view: msg.view, w: msg.view.w, h: msg.view.h, data: px }, [px.buffer]);
+      return;
+    }
+    if (msg.type === 'specimen') { specimen(msg); return; }
+    if (msg.type === 'export') { await doExport(msg); return; }
+    if (msg.type === 'cancel') {
+      const ex = exports.get(msg.id);
+      if (ex) { ex.cancelled = true; if (ex.pool) ex.pool.forEach((w) => w.terminate()); exports.delete(msg.id); }
+      post({ type: 'cancelled', id: msg.id });
+    }
+  } catch (err) {
+    post({ type: 'error', id: msg.id, message: String((err && err.message) || err), stack: err && err.stack });
+  }
+};

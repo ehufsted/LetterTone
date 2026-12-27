@@ -1,0 +1,114 @@
+# Architecture
+
+This page covers the rules that span several modules. Each module's own
+header explains its local reasoning.
+
+## Layers
+
+```
+core/      skeletons (the letters, versioned sets), glyphs (geometry,
+           distance templates, coverage tables, legibility limits),
+           tone (linear light, resampling, tone curve), layout (paper, grid,
+           text), plan (reach, compression, error diffusion, vertex radii),
+           render (pixels), trace (marching squares), fit (Béziers),
+           export (jobs, PDF/SVG writers, test strip), pdf (object writer),
+           project (settings, defaults, the JSON file), edt (copied)
+pipeline.js        text -> grid -> wanted coverage -> plan, cached per stage
+engine.worker.js   holds the plan; renders views; runs exports over a pool
+tracer.worker.js   one tracer of that pool
+app.js             UI; the only DOM user. app/sample.js holds the first-open sample
+```
+
+Dependencies run downward only. The harness (`tests/`) calls `pipeline.js`
+and `core/` directly on the main thread.
+
+## The ink rule
+
+A point x of a cell is inked when
+
+    d(x) < R(foot(x))  and  x is more than `margin` inside the cell
+
+- d is the distance to the character's centerline.
+- foot(x) is the nearest point of that centerline.
+- R is the stroke radius planned for that point.
+- margin is half the smallest gap, so neighbors stay a gap apart.
+
+`render.js` and `trace.js` evaluate exactly this function, f = min(R − d,
+edge − margin), with ink where f > 0.
+
+- **R is taken at the foot, not at x.** Taking it at x would give two edge
+  points of one stroke different radii, so edges would go ragged. Taken at
+  the foot, every stroke is a true variable-width brush stroke.
+- **Templates.** Every copy of a character shares one grid of (d, foot)
+  values: `glyphs.template(ch, set, res)`. Each foot is stored as a
+  (segment, t) pair. A cell's R is a radius per centerline vertex,
+  interpolated along the segment. A lookup is therefore two array reads, and
+  an A1 export is about 300 million of them.
+
+## Coverage tables and limits
+
+- **Coverage.** For a character and an edge margin, coverage(R) is the share
+  of the whole cell inked at a uniform R. It is measured on 64 samples per
+  unit, one per small square at a fixed pseudo-random spot in it. Square
+  centers would line up with straight strokes and make the table rise in
+  steps of 1%.
+- **Limits.** The thickest radius is the smallest of:
+  - the character's cap;
+  - every open space inside its convex hull keeping a gap-wide disc of paper
+    (counters, bays);
+  - strokes that do not touch staying a gap apart;
+  - a free stroke end staying a gap from any point of the skeleton that is
+    much further away going round than across (mouths). "Going round" is the
+    shortest path along the strokes, through junctions and crossings, so a
+    bar crossing a stem is not a mouth. It must also be a real detour, more
+    than 1.2 units longer than the way across, so a stem's short overhang
+    beside a bowl is not a mouth either.
+  Points near the hull's edge and spaces shallower than 0.25 units are
+  slivers, and spaces under 0.2 units² are pockets (beside an ascender,
+  under R's bowl). Neither counts: filling them does not change the letter.
+- **Legibility control (k).** It scales the thickest radius. Above 1 it also
+  shrinks the edge margin to 0 at k = 1.5, so letters may join.
+- **Lone dots.** A dot alone (the space, the period) ignores the
+  thickest-stroke setting, so spaces do not stay light holes.
+
+## Tones
+
+- **Linear light.** Resampling and smoothing average linear light, and
+  wanted coverage is 1 − Y. The tone controls act on L*.
+- **Compression.** The wanted map is compressed into [lo, hi]:
+  - lo is the 75th percentile, by count, of the letters' lightest coverage;
+  - hi is the 25th percentile of their darkest.
+  Characters that cannot reach a tone pass the shortfall on. The carried
+  error is capped at 0.1, because in an area no character reaches it would
+  otherwise grow without bound.
+- **Within letters.** Each vertex radius is
+  `R0 + slope × (C(vertex) − m')`, where m' is the mean of C along the
+  centerline (length-weighted). The deviations cancel to first order, so the
+  cell keeps its planned coverage.
+
+## Export
+
+- **Jobs.** Rows are cut into plain-data jobs, traced in parallel, and joined
+  in order. The file is the same whichever job finishes first, and the
+  harness checks that two exports are byte-identical. The PDF carries no
+  dates for the same reason.
+- **Sampling.** The pitch is 0.04 mm (linear interpolation of a distance
+  field is far more accurate than that). The fit tolerance is 0.01 mm. At
+  0.02 mm the fits bulged enough to add up to 1% ink to a cell (measured);
+  at 0.01 mm the error is 0.25%.
+- **One form XObject.** The outlines are written once, in mm with y down,
+  into a form XObject whose matrix maps them to points. The poster page draws
+  it once; tiled pages draw it clipped and shifted.
+- **Ink.** Fill is DeviceCMYK 0 0 0 1 only. Labels and the invisible text
+  layer use the base-14 Helvetica and Courier, which are not embedded.
+- **Ink spread.** All radii are *effective* (as printed). The file draws
+  them thinner by the spread, and the edge margin grows by the same amount.
+
+## Versions
+
+- **Skeleton sets.** A project file names its skeleton set
+  (`letters.set`). Sets are never edited in place: an improvement is a new
+  numbered set in `skeletons.SETS`, and a saved poster keeps exporting the
+  same shapes. Generated outlines are never saved.
+- **Project format.** The project format has its own version
+  (`manifest.formatVersion`). A newer file is refused rather than misread.

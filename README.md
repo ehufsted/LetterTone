@@ -1,0 +1,122 @@
+# LetterTone
+
+An HTML5 app that turns an image and a text into a poster-size vector drawing.
+Up close it reads as text. From a distance, the varying stroke thickness of
+the letters forms the image.
+
+Each letter is drawn from its own single-stroke skeleton rather than set in a
+font, so strokes can thicken and thin within one letter. The result is a
+black-only PDF or SVG at true print size. It is laid out like
+`ImagePieceSwap/` (ChimeraCollage).
+
+## Use
+
+```
+powershell -ExecutionPolicy Bypass -File serve.ps1
+```
+
+Then open <http://localhost:8080/>. The page must be served; opened from disk,
+browsers block its ES modules. Any static server works. Everything runs in the
+browser.
+
+Work down the panel, or jump to any group; every change updates the preview.
+
+1. **Image.** Drop an image or click to choose one. *Move the crop…* (or the
+   *Crop* view) drags the crop, and the wheel zooms it. *Brightness*,
+   *Contrast* and *Midtones* work on lightness. *Smoothing* blurs detail the
+   letters cannot follow. *Fit tones* compresses the image into the range most
+   of the text's letters can reach.
+2. **Text.** Paste it or load a `.txt`.
+   - *Fill*: *Repeat* fills the poster. *Fit once* sizes the letters so the
+     text fits exactly once. *Once, cut off* keeps your letter size and offers
+     the size that would fit.
+   - *Letters*: all capitals or as typed. *Spaces*: a dot that can grow,
+     blank, or removed.
+   - Accents are dropped and curly quotes made plain. Anything else the
+     letters do not include is listed, and you can skip or replace it.
+3. **Poster.** A and US paper sizes or custom, orientation, margins, and the
+   letter size (a cell's width; its height is 1.5 times that).
+4. **Letters.**
+   - *Varies within letters* lets one letter be thick at one end and thin at
+     the other; *Per letter* gives each letter one weight.
+   - *Thinnest stroke* and *Smallest gap* are what your printer can hold.
+   - *Legibility limit* at 100% keeps every space inside a letter, and
+     between letters, at least the smallest gap. Below 100% letters stay
+     lighter and more open; above it, darks get darker and letters close up.
+   - *Show every letter at five weights* opens the *Letters* view.
+5. **Export.**
+   - *Print test…* makes one A4 or Letter page at true size: a crop of the
+     poster, a gray ramp drawn in letters, a ladder of fine lines and gaps,
+     and a 100 mm ruler. Choose the widest gap that closed up under *Widest
+     closed gap*. Every edge is then drawn thinner by half of it (the ink
+     spread).
+   - *Export poster* writes:
+     - PDF: 100% black only, filled outlines, true size; optional bleed, crop
+       marks, an invisible selectable text layer, or tiling on A4 or Letter
+       with overlap and alignment marks.
+     - SVG: for editing.
+     - PNG: for screens, at 72–300 dpi.
+
+**Preview.**
+- *Fit* and *100%* (actual print size); drag to pan, scroll to zoom.
+- *Loupe* shows the area under the pointer at actual size.
+- *Squint* blurs the view to a chosen viewing distance.
+- *Compare* shows the image the letters aim for, side by side or behind a
+  wipe.
+- *Tone warnings* tints letters that cannot reach their tone: red where too
+  dark, blue where too light.
+- Keys on the preview: arrows pan, + and − zoom, 0 fits, 1 shows actual size.
+
+**Projects.**
+- *Save* writes one `.lettertone.json` file with the original image and every
+  setting. *Open* reads one back.
+- Undo and redo: Ctrl+Z and Ctrl+Shift+Z.
+- The browser keeps an autosave for crash recovery and offers to restore it.
+
+## How it works
+
+A point of a letter's cell is inked when its distance to the letter's
+centerline is less than the stroke radius set for the nearest point of that
+centerline. The preview and the export both use this rule, so they agree.
+
+1. For each character, a coverage table records the share of the cell inked
+   at each radius. Inverting it gives equal darkness for equal coverage in
+   every character, which equal stroke weight does not.
+2. Each character also gets two limits:
+   - *Thinnest*: the thinnest printable stroke.
+   - *Thickest*: the largest radius that keeps its counters, bays and mouths
+     (the inside of A, between the bars of E, the opening of C) open by the
+     smallest gap.
+3. The image is measured in linear light and compressed into the reachable
+   range.
+4. Cells are visited in serpentine order. A letter that cannot reach its tone
+   passes the shortfall to neighbors not yet set.
+5. For export, every cell is sampled every 0.04 mm and its ink boundary
+   traced. Cubic Béziers are fitted to the boundary within 0.01 mm.
+
+See [docs/architecture.md](docs/architecture.md).
+
+Measured in Chrome on a 12-thread laptop: an A1 poster of 3 × 4.5 mm letters
+(36,828 of them) replans in about 0.15 s after a slider moves. It exports to
+PDF in 4.3 s, giving 10.9 MB and about 20 curves per letter.
+
+## Tests
+
+```
+powershell -ExecutionPolicy Bypass -File run-tests.ps1
+```
+
+The script runs `verify.html` in headless Chrome or Edge and prints the
+results. To see them in a browser, serve the folder and open `verify.html`.
+The checks include:
+- every character's exported area is within 1% of its planned coverage;
+- the rasterized export agrees with the preview;
+- no stroke or counter falls below the minimums;
+- the same project exports byte-identical PDFs;
+- the PDF has only 100% black and valid cross-references.
+
+## License
+
+GPL-3.0 (see LICENSE). The sample image is Leonardo da Vinci's *Mona Lisa*
+(public domain, from Wikimedia Commons). The sample text is Shakespeare's
+Sonnet 18.

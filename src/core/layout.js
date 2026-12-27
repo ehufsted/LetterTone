@@ -1,0 +1,127 @@
+// The poster's geometry and its text: paper, margins, the letter grid, and
+// which character goes in which cell.
+//
+// Every cell is 2 x 3 (width x height), one character each. Text runs edge to
+// edge and breaks at any character, so the grid is always full.
+
+/** Paper sizes, portrait, in mm. */
+export const PAPERS = {
+  A0: [841, 1189], A1: [594, 841], A2: [420, 594], A3: [297, 420], A4: [210, 297],
+  Letter: [215.9, 279.4], Legal: [215.9, 355.6], Tabloid: [279.4, 431.8],
+  '18x24': [457.2, 609.6], '24x36': [609.6, 914.4], '36x48': [914.4, 1219.2],
+};
+export const PAPER_NAMES = {
+  A0: 'A0 (841 × 1189 mm)', A1: 'A1 (594 × 841 mm)', A2: 'A2 (420 × 594 mm)', A3: 'A3 (297 × 420 mm)',
+  A4: 'A4 (210 × 297 mm)', Letter: 'US Letter (8.5 × 11 in)', Legal: 'US Legal (8.5 × 14 in)',
+  Tabloid: 'Tabloid (11 × 17 in)', '18x24': 'Poster 18 × 24 in', '24x36': 'Poster 24 × 36 in',
+  '36x48': 'Poster 36 × 48 in', custom: 'Custom',
+};
+
+export const CELL_ASPECT = 1.5;   // cell height / width
+export const BLEED_MM = 3;
+
+/** Trim size in mm, after orientation. */
+export function paperSize(poster) {
+  let [w, h] = poster.paper === 'custom' ? [poster.width, poster.height] : PAPERS[poster.paper] || PAPERS.A1;
+  if ((poster.orientation === 'landscape') !== (w > h)) [w, h] = [h, w];
+  return { W: w, H: h };
+}
+
+/**
+ * The letter grid.
+ * - The letter area is the trim inset by the margin. With no margin and bleed
+ *   on, it grows into the bleed, so letters run off the trimmed edge.
+ * - The grid is as many whole cells as fit, centered in that area.
+ * @returns {{W, H, bleed, area:{x,y,w,h}, cw, ch, unit, cols, rows, gx, gy}}
+ *   all in mm, origin at the trim's top-left; unit = cw / 2 (one skeleton unit)
+ */
+export function grid(poster, print = {}, cellOverride = null) {
+  const { W, H } = paperSize(poster);
+  const bleed = print.bleed ? BLEED_MM : 0;
+  const m = Math.max(0, poster.margin || 0);
+  const area = m === 0 && bleed
+    ? { x: -bleed, y: -bleed, w: W + 2 * bleed, h: H + 2 * bleed }
+    : { x: m, y: m, w: Math.max(1, W - 2 * m), h: Math.max(1, H - 2 * m) };
+  const cw = cellOverride || poster.cellW, ch = cw * CELL_ASPECT;
+  const cols = Math.max(1, Math.floor(area.w / cw + 1e-9)), rows = Math.max(1, Math.floor(area.h / ch + 1e-9));
+  return {
+    W, H, bleed, area, cw, ch, unit: cw / 2, cols, rows,
+    gx: area.x + (area.w - cols * cw) / 2, gy: area.y + (area.h - rows * ch) / 2,
+  };
+}
+
+/** The largest cell width (to 0.01 mm) at which `n` characters fill the area at least once. */
+export function fitCellWidth(n, area) {
+  const count = (cw) => Math.floor(area.w / cw + 1e-9) * Math.floor(area.h / (cw * CELL_ASPECT) + 1e-9);
+  let lo = 0.2, hi = Math.min(area.w, area.h / CELL_ASPECT);
+  if (count(hi) >= n) return Math.floor(hi * 100) / 100;
+  for (let it = 0; it < 60; it++) {
+    const mid = (lo + hi) / 2;
+    if (count(mid) >= n) lo = mid; else hi = mid;
+  }
+  let cw = Math.floor(lo * 100) / 100;
+  while (cw > 0.2 && count(cw) < n) cw -= 0.01;
+  return Math.round(cw * 100) / 100;
+}
+
+// ---------- text ----------
+
+/** Typographic characters with a plain equivalent in the set. */
+const PLAIN = {
+  '‘': "'", '’': "'", '‚': ',', '‛': "'", '′': "'",
+  '“': '"', '”': '"', '„': '"', '″': '"', '«': '"', '»': '"',
+  '‐': '-', '‑': '-', '‒': '-', '–': '-', '—': '-', '−': '-',
+  '…': '...', '×': 'x', '÷': '/', '·': '.', '•': '*',
+  'ß': 'ss', 'Æ': 'AE', 'æ': 'ae', 'Œ': 'OE', 'œ': 'oe',
+  'Ø': 'O', 'ø': 'o', 'Ł': 'L', 'ł': 'l', 'Ð': 'D', 'ð': 'd',
+  'Þ': 'Th', 'þ': 'th', 'ı': 'i', ' ': ' ',
+};
+
+/**
+ * Normalize text to the characters the skeleton set draws.
+ *  - accents are dropped (é -> e) and typographic marks made plain (’ -> ')
+ *  - capitals mode upper-cases everything
+ *  - all whitespace becomes single spaces; `spaces: 'remove'` drops them
+ *  - anything else is unsupported: skipped, or replaced by `replaceWith`
+ * @param supported  Set of the characters the skeleton set draws
+ * @returns {{text: string, unsupported: Array<[char, count]>}}
+ */
+export function normalizeText(raw, opts, supported) {
+  const { caps = true, spaces = 'dot', unsupported = 'skip', replaceWith = '?' } = opts;
+  let s = String(raw || '');
+  s = s.replace(/[‘-″«»‐-—−…×÷·•ßÆæŒœØøŁłÐðÞþı ]/g, (c) => PLAIN[c] ?? c);
+  s = s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+  if (caps) s = s.toUpperCase();
+  s = s.replace(/\s+/g, ' ').trim();
+  const bad = new Map();
+  let out = '';
+  for (const c of s) {
+    if (c === ' ') { if (spaces !== 'remove') out += ' '; continue; }
+    if (supported.has(c)) { out += c; continue; }
+    bad.set(c, (bad.get(c) || 0) + 1);
+    if (unsupported === 'replace' && supported.has(replaceWith)) out += replaceWith;
+  }
+  out = out.replace(/ {2,}/g, ' ');
+  return { text: out, unsupported: [...bad.entries()] };
+}
+
+/**
+ * The character of every cell, row by row.
+ *  repeat  the text again and again (a space between copies)
+ *  once    the text once; any cells left over are spaces
+ *  cut     the text once from the start, cut off when the grid is full
+ * @returns {{chars: string[], used: number, total: number}}
+ *   used: how many characters of the text are placed (cut and once modes)
+ */
+export function fillCells(text, n, mode, spaces = 'dot') {
+  const chars = new Array(n);
+  const src = [...text];
+  if (!src.length) { chars.fill(' '); return { chars, used: 0, total: 0 }; }
+  if (mode === 'repeat') {
+    const unit = spaces === 'remove' ? src : src[src.length - 1] === ' ' ? src : src.concat(' ');
+    for (let i = 0; i < n; i++) chars[i] = unit[i % unit.length];
+    return { chars, used: Math.min(n, src.length), total: src.length };
+  }
+  for (let i = 0; i < n; i++) chars[i] = i < src.length ? src[i] : ' ';
+  return { chars, used: Math.min(n, src.length), total: src.length };
+}

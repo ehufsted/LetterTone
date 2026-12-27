@@ -1,0 +1,334 @@
+// Export: tracing letters into outlines and writing PDF or SVG, plus the
+// printed test strip.
+//
+// Tracing is cut into jobs of whole rows. A job is plain data (it can be
+// posted to a worker) and traceChunk turns it into the outline text of its
+// cells, in the target format. Jobs are independent, so they run in
+// parallel; their results are joined in order, so the file is the same
+// whichever finishes first.
+//
+// The outlines are written ONCE, in mm with y down, into a form XObject; its
+// matrix maps mm to points. The poster page draws it once; tiled pages each
+// draw it clipped and shifted. Only filled shapes in 100% black (DeviceCMYK
+// 0 0 0 1), no strokes, no grays, no embedded fonts.
+
+import { template, geometry } from './glyphs.js';
+import { traceCell, exportRes, loopArea } from './trace.js';
+import { fitLoop, flattenFitted } from './fit.js';
+import { PdfDoc, PT_PER_MM, fmt, pdfString } from './pdf.js';
+import { PAPERS, CELL_ASPECT } from './layout.js';
+import { makePlan, MAP_X, MAP_Y } from './plan.js';
+import { APP_VERSION } from './project.js';
+
+/** Fitting tolerance, mm. Half the 0.02 mm budget: at 0.02 the fits bulge
+ *  enough to add up to 1% ink to a cell (measured); at 0.01, 0.25%. */
+export const FIT_TOL = 0.01;
+/** Gaps on the test strip's ladder, mm. */
+export const GAP_LADDER = [0.05, 0.08, 0.1, 0.12, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5];
+const LINE_LADDER = [0.05, 0.08, 0.1, 0.12, 0.15, 0.2, 0.3];
+
+/**
+ * Trace the cells of one job.
+ * @param job {set, res, unit, cw, ch, gx, gy, cols, cells: [{c, r, ch}], Rv, offs,
+ *   margin, shrink, tol, clean, format: 'pdf' | 'svg' | 'loops'}
+ * @returns {{text, curves, cells, loops?}}
+ */
+export function traceChunk(job) {
+  const out = [];
+  const loopsOut = job.format === 'loops' ? [] : null;
+  let curves = 0;
+  job.cells.forEach((cell, q) => {
+    if (cell.ch === null) { if (loopsOut) loopsOut.push([]); return; }
+    const tp = template(cell.ch, job.set, job.res), ge = geometry(cell.ch, job.set);
+    const loops = traceCell({
+      tp, ge, Rv: job.Rv, o: job.offs[q], margin: job.margin, shrink: job.shrink,
+      ox: job.gx + cell.c * job.cw, oy: job.gy + cell.r * job.ch, unit: job.unit,
+    }, job.clean);
+    const fitted = loops.map((L) => fitLoop(L, job.tol));
+    for (const F of fitted) curves += F.segs.length;
+    if (loopsOut) { loopsOut.push(fitted); return; }
+    if (!fitted.length) return;
+    if (job.format === 'pdf') {
+      let s = '';
+      for (const F of fitted) {
+        s += `${fmt(F.start[0])} ${fmt(F.start[1])} m\n`;
+        for (const g of F.segs) {
+          s += g[0] === 'L' ? `${fmt(g[1][0])} ${fmt(g[1][1])} l\n`
+            : `${fmt(g[1][0])} ${fmt(g[1][1])} ${fmt(g[2][0])} ${fmt(g[2][1])} ${fmt(g[3][0])} ${fmt(g[3][1])} c\n`;
+        }
+        s += 'h\n';
+      }
+      out.push(s + 'f*\n');
+    } else {
+      let d = '';
+      for (const F of fitted) {
+        d += `M${fmt(F.start[0])} ${fmt(F.start[1])}`;
+        for (const g of F.segs) {
+          d += g[0] === 'L' ? `L${fmt(g[1][0])} ${fmt(g[1][1])}`
+            : `C${fmt(g[1][0])} ${fmt(g[1][1])} ${fmt(g[2][0])} ${fmt(g[2][1])} ${fmt(g[3][0])} ${fmt(g[3][1])}`;
+        }
+        d += 'Z';
+      }
+      out.push(`<path d="${d}"/>\n`);
+    }
+  });
+  return { text: out.join(''), curves, cells: job.cells.length, loops: loopsOut };
+}
+
+/** The tracing settings common to every job of a plan, in units and mm. */
+export function traceSettings(plan, g, letters) {
+  return {
+    set: plan.set, res: exportRes(g.unit), unit: g.unit, cw: g.cw, ch: g.ch, gx: g.gx, gy: g.gy, cols: g.cols,
+    margin: plan.lim.margin + plan.lim.spread, shrink: plan.lim.spread, tol: FIT_TOL,
+    // half a thinnest-stroke dot: a dot drawn at the thinnest stroke (the
+    // space, a period, the dot of i in a light area) traces a little smaller
+    // than its true area, and must not be taken for a speck
+    clean: { minInk: 0.5 * Math.PI * ((letters.thinnest ?? 0.1) / 2) ** 2, minHole: Math.PI * ((letters.gap ?? 0.2) / 2) ** 2 },
+  };
+}
+
+/**
+ * Jobs for a rectangle of cells (default: the whole grid), `rowsPerJob` rows each.
+ * @param region {c0, c1, r0, r1}, end-exclusive
+ */
+export function makeJobs(plan, g, chars, letters, format, { region = null, rowsPerJob = 6 } = {}) {
+  const base = traceSettings(plan, g, letters);
+  const R = region || { c0: 0, c1: g.cols, r0: 0, r1: g.rows };
+  const jobs = [];
+  for (let r0 = R.r0; r0 < R.r1; r0 += rowsPerJob) {
+    const r1 = Math.min(R.r1, r0 + rowsPerJob);
+    const cells = [], offs = [], parts = [];
+    let total = 0;
+    for (let r = r0; r < r1; r++) {
+      for (let c = R.c0; c < R.c1; c++) {
+        const i = r * g.cols + c, gl = plan.glyphs[plan.cellGlyph[i]];
+        cells.push({ c, r, ch: gl.empty ? null : gl.ch });
+        offs.push(total);
+        const a = plan.offsets[i], b = plan.offsets[i + 1];
+        parts.push(plan.Rv.subarray(a, b)); total += b - a;
+      }
+    }
+    const Rv = new Float32Array(total);
+    let p = 0;
+    for (const s of parts) { Rv.set(s, p); p += s.length; }
+    jobs.push({ ...base, format, cells, offs: Int32Array.from(offs), Rv });
+  }
+  return jobs;
+}
+
+// ---------- PDF ----------
+
+const K = PT_PER_MM;
+const MARKS_MM = 12;          // room outside the bleed for crop marks
+const TILE_MARGIN_MM = 8;     // unprintable edge of a home printer page
+
+function fontObjects(doc) {
+  return {
+    helv: doc.add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'),
+    cour: doc.add('<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>'),
+  };
+}
+
+/** The outlines as one form XObject: mm, y down, top-left of the trim at (0, 0). */
+function artObject(doc, g, H, texts, bbox) {
+  const body = '0 0 0 1 k\n' + texts.join('');
+  return doc.addStream(
+    `/Type /XObject /Subtype /Form /BBox [${bbox.map((v) => fmt(v)).join(' ')}] /Matrix [${fmt(K, 6)} 0 0 ${fmt(-K, 6)} 0 ${fmt(H * K)}] /Resources << >>`,
+    body);
+}
+
+/** Helvetica text at (x, y) mm from the page's top-left (page height pageH mm). */
+const label = (x, y, size, s, pageH) => `BT /F1 ${size} Tf ${fmt(x * K)} ${fmt((pageH - y) * K)} Td ${pdfString(s)} Tj ET\n`;
+
+/**
+ * The poster as a PDF.
+ * @param texts  traceChunk(...).text of every job, in order
+ * @param opts   {print, chars, name}
+ */
+export async function posterPDF(g, texts, opts, deflate) {
+  const { print = {}, chars = null, name = 'LetterTone poster' } = opts;
+  const doc = new PdfDoc();
+  const catalog = doc.ref(), pagesRef = doc.ref();
+  const fonts = fontObjects(doc);
+  const b = g.bleed, mk = print.cropMarks ? MARKS_MM : 0;
+  const art = artObject(doc, g, g.H, texts, [-b, -b, g.W + b, g.H + b]);
+  const res = `<< /XObject << /Art ${art} 0 R >> /Font << /F1 ${fonts.helv} 0 R /F2 ${fonts.cour} 0 R >> >>`;
+  const pageRefs = [];
+
+  if (print.tile && print.tile !== 'off') {
+    const [pw, ph] = PAPERS[print.tile] || PAPERS.A4;
+    const ov = Math.max(0, print.overlap ?? 10);
+    const rw = pw - 2 * TILE_MARGIN_MM, rh = ph - 2 * TILE_MARGIN_MM;
+    const nx = Math.max(1, Math.ceil((g.W - ov) / (rw - ov) - 1e-9)), ny = Math.max(1, Math.ceil((g.H - ov) / (rh - ov) - 1e-9));
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        const x0 = i * (rw - ov), y0 = j * (rh - ov);
+        const w = Math.min(rw, g.W - x0), h = Math.min(rh, g.H - y0);
+        const L = TILE_MARGIN_MM, T = TILE_MARGIN_MM;
+        let c = 'q\n';
+        c += `${fmt(L * K)} ${fmt((ph - T - h) * K)} ${fmt(w * K)} ${fmt(h * K)} re W n\n`;
+        // put poster point (x0, y0) at the region's top-left: the art maps
+        // trim (0, 0) to page (0, H*K), so shift by (L - x0, (ph - T) - (H - y0))
+        c += `1 0 0 1 ${fmt((L - x0) * K)} ${fmt((ph - T - g.H + y0) * K)} cm /Art Do Q\n`;
+        // alignment: crosses at the region's corners, ticks where the overlap ends
+        c += '0 0 0 1 K 0.3 w\n';
+        const cross = (x, y) => `${fmt((x - 3) * K)} ${fmt((ph - y) * K)} m ${fmt((x + 3) * K)} ${fmt((ph - y) * K)} l ${fmt(x * K)} ${fmt((ph - y - 3) * K)} m ${fmt(x * K)} ${fmt((ph - y + 3) * K)} l S\n`;
+        c += cross(L, T) + cross(L + w, T) + cross(L, T + h) + cross(L + w, T + h);
+        if (i > 0) c += `[2 2] 0 d ${fmt((L + ov) * K)} ${fmt((ph - T + 4) * K)} m ${fmt((L + ov) * K)} ${fmt((ph - T) * K)} l S ${fmt((L + ov) * K)} ${fmt((ph - T - h) * K)} m ${fmt((L + ov) * K)} ${fmt((ph - T - h - 4) * K)} l S [] 0 d\n`;
+        if (j > 0) c += `[2 2] 0 d ${fmt((L - 4) * K)} ${fmt((ph - T - ov) * K)} m ${fmt(L * K)} ${fmt((ph - T - ov) * K)} l S ${fmt((L + w) * K)} ${fmt((ph - T - ov) * K)} m ${fmt((L + w + 4) * K)} ${fmt((ph - T - ov) * K)} l S [] 0 d\n`;
+        c += '0 0 0 1 k\n' + label(L, ph - 3, 7, `${name} - row ${j + 1} of ${ny}, column ${i + 1} of ${nx}. Print at 100%. ` +
+          `Sheets overlap by ${ov} mm: trim a sheet at its dashed marks and lay it over the sheet to its left or above.`, ph);
+        const content = doc.addStream('', c);
+        pageRefs.push(doc.add(`<< /Type /Page /Parent ${pagesRef} 0 R /MediaBox [0 0 ${fmt(pw * K)} ${fmt(ph * K)}] /Resources ${res} /Contents ${content} 0 R >>`));
+      }
+    }
+  } else {
+    const o = b + mk;
+    const PW = g.W + 2 * o, PH = g.H + 2 * o;
+    let c = `q 1 0 0 1 ${fmt(o * K)} ${fmt(o * K)} cm /Art Do Q\n`;
+    if (mk) {
+      c += '0 0 0 1 K 0.25 w\n';
+      const gap = b + 2, len = MARKS_MM - 4;
+      for (const [x, sx] of [[o, -1], [o + g.W, 1]]) {
+        for (const [y, sy] of [[o, -1], [o + g.H, 1]]) {
+          const yy = PH - y;
+          c += `${fmt((x + sx * gap) * K)} ${fmt(yy * K)} m ${fmt((x + sx * (gap + len)) * K)} ${fmt(yy * K)} l S\n`;
+          c += `${fmt(x * K)} ${fmt((yy - sy * gap) * K)} m ${fmt(x * K)} ${fmt((yy - sy * (gap + len)) * K)} l S\n`;
+        }
+      }
+    }
+    if (print.textLayer && chars) {
+      // invisible (render mode 3) Courier, stretched so each character sits on its cell
+      const fs = g.ch * 0.8 * K, tz = (g.cw * K) / (0.6 * fs) * 100;
+      c += `BT 3 Tr /F2 ${fmt(fs, 2)} Tf ${fmt(tz, 2)} Tz\n`;
+      for (let r = 0; r < g.rows; r++) {
+        const row = chars.slice(r * g.cols, (r + 1) * g.cols).join('');
+        const x = (o + g.gx) * K, y = (PH - (o + g.gy + (r + 0.8) * g.ch)) * K;
+        c += `1 0 0 1 ${fmt(x)} ${fmt(y)} Tm ${pdfString(row)} Tj\n`;
+      }
+      c += 'ET\n';
+    }
+    const content = doc.addStream('', c);
+    const trim = [o, o, o + g.W, o + g.H].map((v) => fmt(v * K)).join(' ');
+    const bl = [o - b, o - b, o + g.W + b, o + g.H + b].map((v) => fmt(v * K)).join(' ');
+    pageRefs.push(doc.add(`<< /Type /Page /Parent ${pagesRef} 0 R /MediaBox [0 0 ${fmt(PW * K)} ${fmt(PH * K)}] /TrimBox [${trim}] /BleedBox [${bl}] /Resources ${res} /Contents ${content} 0 R >>`));
+  }
+  doc.set(pagesRef, `<< /Type /Pages /Kids [${pageRefs.map((r) => `${r} 0 R`).join(' ')}] /Count ${pageRefs.length} >>`);
+  doc.set(catalog, `<< /Type /Catalog /Pages ${pagesRef} 0 R >>`);
+  return doc.bytes(catalog, deflate, `<< /Producer ${pdfString('LetterTone ' + APP_VERSION)} /Title ${pdfString(name)} >>`);
+}
+
+/** The poster as SVG, at true size in mm. */
+export function posterSVG(g, texts, { name = 'LetterTone poster' } = {}) {
+  const b = g.bleed;
+  const W = g.W + 2 * b, H = g.H + 2 * b;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${fmt(W)}mm" height="${fmt(H)}mm" viewBox="${fmt(-b)} ${fmt(-b)} ${fmt(W)} ${fmt(H)}">\n` +
+    `<title>${name.replace(/[<&]/g, '')}</title>\n` +
+    (b ? `<!-- the trim is 0 0 ${fmt(g.W)} ${fmt(g.H)}; ${b} mm of bleed around it -->\n` : '') +
+    `<g fill="#000" fill-rule="evenodd">\n${texts.join('')}</g>\n</svg>\n`;
+}
+
+// ---------- test strip ----------
+
+/**
+ * A one-page test print at true size: a crop of the poster, a gray ramp in
+ * letters, a ladder of fine lines and gaps, and a 100 mm ruler.
+ * @param trace  async (jobs) => results, in order (a worker pool or traceChunk)
+ */
+export async function testStripPDF(result, trace, deflate, { paper = 'A4', name = 'LetterTone' } = {}) {
+  const { g, plan, s, chars } = result;
+  const [pw, ph] = PAPERS[paper] || PAPERS.A4;
+  const M = 12, usable = pw - 2 * M;
+  const doc = new PdfDoc();
+  const catalog = doc.ref(), pagesRef = doc.ref();
+  const fonts = fontObjects(doc);
+  let c = '0 0 0 1 k\n';
+  c += label(M, M + 4, 11, `${name} test strip - print at 100% (actual size), no scaling`, ph);
+  c += label(M, M + 9, 7, `Poster ${fmt(g.W, 1)} x ${fmt(g.H, 1)} mm, letters ${fmt(g.cw, 2)} x ${fmt(g.ch, 2)} mm; thinnest ${s.letters.thinnest} mm, ` +
+    `smallest gap ${s.letters.gap} mm, ink spread ${s.print.spread || 0} mm.`, ph);
+
+  // 1. the poster crop, centered, whole cells
+  const cropTop = M + 13, cropH = 110;
+  const nc = Math.max(1, Math.min(g.cols, Math.floor(usable / g.cw))), nr = Math.max(1, Math.min(g.rows, Math.floor(cropH / g.ch)));
+  const c0 = Math.max(0, Math.floor((g.cols - nc) / 2)), r0 = Math.max(0, Math.floor((g.rows - nr) / 2));
+  const cropJobs = makeJobs(plan, g, chars, s.letters, 'pdf', { region: { c0, c1: c0 + nc, r0, r1: r0 + nr } });
+  const cropTexts = (await trace(cropJobs)).map((r) => r.text);
+  const ax = g.gx + c0 * g.cw, ay = g.gy + r0 * g.ch;
+  const art = artObject(doc, g, g.H, cropTexts, [ax, ay, ax + nc * g.cw, ay + nr * g.ch]);
+  const ox = M + (usable - nc * g.cw) / 2;
+  c += `q 1 0 0 1 ${fmt((ox - ax) * K)} ${fmt((ph - cropTop - g.H + ay) * K)} cm /Art Do Q\n`;
+  c += label(M, cropTop + nr * g.ch + 4, 7, `Above: the middle of the poster at true size (columns ${c0 + 1}-${c0 + nc}, rows ${r0 + 1}-${r0 + nr}).`, ph);
+
+  // 2. gray ramp in letters: 11 flat steps 0..100%, each clamped to its letters' reach
+  const rampTop = cropTop + nr * g.ch + 9;
+  const steps = 11, blockW = usable / steps;
+  const bc = Math.max(1, Math.floor((blockW - 2) / g.cw)), br = Math.max(1, Math.min(3, Math.floor(18 / g.ch)));
+  const rg = { ...g, cols: bc * steps, rows: br, gx: 0, gy: 0 };
+  const rampChars = [];
+  const textChars = chars.filter((ch) => ch !== ' ');
+  for (let i = 0; i < rg.cols * rg.rows; i++) rampChars.push(textChars.length ? textChars[i % textChars.length] : 'A');
+  const C = new Float32Array(rg.cols * MAP_X * rg.rows * MAP_Y);
+  for (let y = 0; y < rg.rows * MAP_Y; y++) for (let x = 0; x < rg.cols * MAP_X; x++) C[y * rg.cols * MAP_X + x] = Math.floor(x / (bc * MAP_X)) / (steps - 1);
+  const rplan = makePlan(rg, rampChars, C, { ...s, image: { ...s.image, compress: false }, letters: { ...s.letters, vary: 'letter' } });
+  const rampRefs = [];
+  // each block sits in its own slot: shift block k right by k * (blockW - bc * cw)
+  for (let k = 0; k < steps; k++) {
+    const sub = makeJobs(rplan, rg, rampChars, s.letters, 'pdf', { region: { c0: k * bc, c1: (k + 1) * bc, r0: 0, r1: br }, rowsPerJob: 3 });
+    const t = (await trace(sub)).map((r) => r.text);
+    const a = artObject(doc, rg, rg.rows * rg.ch, t, [k * bc * g.cw, 0, (k + 1) * bc * g.cw, br * g.ch]);
+    const bx = M + k * blockW + (blockW - bc * g.cw) / 2 - k * bc * g.cw;
+    c += `q 1 0 0 1 ${fmt(bx * K)} ${fmt((ph - rampTop - br * g.ch) * K)} cm /R${k} Do Q\n`;
+    c += label(M + k * blockW + blockW / 2 - 3, rampTop + br * g.ch + 4, 7, `${k * 10}%`, ph);
+    rampRefs.push(a);
+  }
+
+  // 3. ladders: lines of each width, then numbered gaps between solid bars
+  const lt = rampTop + br * g.ch + 12;
+  c += label(M, lt - 2, 8, 'Lines (mm):', ph);
+  let x = M;
+  for (const w of LINE_LADDER) {
+    for (let q = 0; q < 4; q++) c += `${fmt((x + q * 1.2) * K)} ${fmt((ph - lt - 10) * K)} ${fmt(w * K)} ${fmt(10 * K)} re f\n`;
+    c += label(x, lt + 14, 6, String(w), ph);
+    x += 8;
+  }
+  x += 6;
+  c += label(x, lt - 2, 8, 'Gaps (number: mm). Note the widest gap that has CLOSED UP.', ph);
+  GAP_LADDER.forEach((gw, n) => {
+    c += `${fmt(x * K)} ${fmt((ph - lt - 10) * K)} ${fmt(3 * K)} ${fmt(10 * K)} re f\n`;
+    c += `${fmt((x + 3 + gw) * K)} ${fmt((ph - lt - 10) * K)} ${fmt(3 * K)} ${fmt(10 * K)} re f\n`;
+    c += label(x, lt + 14, 6, `${n + 1}: ${gw}`, ph);
+    x += 9.2;
+  });
+
+  // 4. ruler
+  const rt = lt + 24;
+  c += `${fmt(M * K)} ${fmt((ph - rt) * K)} ${fmt(100 * K)} ${fmt(0.3 * K)} re f\n`;
+  for (let mm = 0; mm <= 100; mm++) {
+    const hgt = mm % 10 === 0 ? 5 : mm % 5 === 0 ? 3.5 : 2;
+    c += `${fmt((M + mm - 0.075) * K)} ${fmt((ph - rt - hgt) * K)} ${fmt(0.15 * K)} ${fmt(hgt * K)} re f\n`;
+    if (mm % 10 === 0) c += label(M + mm - 1.5, rt + 9, 6, String(mm), ph);
+  }
+  c += label(M + 104, rt + 4, 8, '<- this ruler must measure exactly 100 mm', ph);
+  c += label(M, rt + 16, 7, 'Then in LetterTone, under Export, set "Widest closed gap" to the gap you noted: the ink spread is half of it.', ph);
+
+  const xo = [`/Art ${art} 0 R`];
+  rampRefs.forEach((r, k) => xo.push(`/R${k} ${r} 0 R`));
+  const resources = `<< /XObject << ${xo.join(' ')} >> /Font << /F1 ${fonts.helv} 0 R /F2 ${fonts.cour} 0 R >> >>`;
+  const content = doc.addStream('', c);
+  const page = doc.add(`<< /Type /Page /Parent ${pagesRef} 0 R /MediaBox [0 0 ${fmt(pw * K)} ${fmt(ph * K)}] /Resources ${resources} /Contents ${content} 0 R >>`);
+  doc.set(pagesRef, `<< /Type /Pages /Kids [${page} 0 R] /Count 1 >>`);
+  doc.set(catalog, `<< /Type /Catalog /Pages ${pagesRef} 0 R >>`);
+  return doc.bytes(catalog, deflate, `<< /Producer ${pdfString('LetterTone ' + APP_VERSION)} /Title ${pdfString(name + ' test strip')} >>`);
+}
+
+/** Area inked by fitted loops (even-odd), mm^2. */
+export function fittedArea(fitted) {
+  let a = 0, big = 0;
+  const areas = fitted.map((F) => loopArea(flattenFitted(F, 24)));
+  for (const v of areas) if (Math.abs(v) > Math.abs(big)) big = v;
+  for (const v of areas) a += Math.sign(v) === Math.sign(big) ? Math.abs(v) : -Math.abs(v);
+  return a;
+}
+
+export { CELL_ASPECT };

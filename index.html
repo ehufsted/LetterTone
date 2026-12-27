@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LetterTone</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #404040; --panel: #303030; --line: #ababff; --text: #e6e7ea;
+    --dim: #ffffff; --accent: #ababff; --warn: #e39820; --bad: #e06c75;
+    --pad: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--bg); color: var(--text);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  header {
+    padding: 8px 14px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 12px; flex: 0 0 auto; flex-wrap: wrap;
+  }
+  header h1 { font-size: 14px; margin: 0; font-weight: 600; letter-spacing: .01em; }
+  header .sub { color: var(--dim); font-size: 12px; }
+  header .buttons { margin-left: auto; }
+  main { flex: 1 1 auto; display: flex; min-height: 0; }
+
+  aside {
+    width: 340px; flex: 0 0 340px; border-right: 1px solid var(--line);
+    overflow-y: auto; padding: var(--pad); background: var(--panel);
+  }
+  details {
+    border: 1px solid var(--line); border-radius: 6px;
+    margin: 0 0 12px; overflow: hidden;
+  }
+  details > summary {
+    color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .07em;
+    cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px;
+    padding: 8px 10px;
+  }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary:hover { background: #ffffff10; }
+  details > summary::after { content: '▸'; margin-left: auto; transition: transform .15s; }
+  details[open] > summary::after { transform: rotate(90deg); }
+  details > .body { padding: 0 10px 10px; }
+  summary .step { color: var(--accent); font-weight: 600; }
+
+  .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+  .row label { flex: 0 0 110px; color: var(--dim); }
+  .row input[type=range] { flex: 1 1 auto; min-width: 0; }
+  .row .val { flex: 0 0 62px; text-align: right; font-variant-numeric: tabular-nums; }
+  .row .unit { color: var(--dim); font-size: 12px; }
+  .row[hidden], .group[hidden] { display: none; }
+  input[type=number], select, textarea {
+    background: #12131a; color: var(--text); border: 1px solid var(--line);
+    border-radius: 4px; padding: 3px 6px; font: inherit; width: 100%;
+  }
+  input[type=number] { width: 80px; }
+  input[type=number]:disabled { opacity: .5; }
+  textarea { resize: vertical; min-height: 90px; font: 12px/1.4 ui-monospace, Consolas, monospace; }
+  button {
+    background: #262933; color: var(--text); border: 1px solid var(--line);
+    border-radius: 5px; padding: 6px 10px; font: inherit; cursor: pointer;
+  }
+  button:hover { background: #30343f; }
+  button:disabled { opacity: .4; cursor: default; }
+  button.primary { background: var(--accent); color: #10131a; border-color: var(--accent); font-weight: 600; }
+  button.primary:hover { filter: brightness(1.08); }
+  button.mini { padding: 2px 7px; font-size: 12px; }
+  .buttons { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  section.preview {
+    flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  }
+  .viewbar {
+    display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+    padding: 6px 10px; border-bottom: 1px solid var(--line); flex: 0 0 auto;
+  }
+  .viewbar .spacer { flex: 1 1 auto; }
+  .viewbar select { width: auto; }
+  .viewbar input[type=range] { width: 110px; }
+  .viewbar .val { font-variant-numeric: tabular-nums; min-width: 44px; color: var(--dim); font-size: 12px; }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; padding: 4px 10px; }
+  .seg button[aria-pressed=true] { background: var(--accent); color: #10131a; font-weight: 600; }
+  .seg button[hidden] { display: none; }
+  .row .seg { flex: 1 1 auto; }
+  .row .seg button { flex: 1 1 0; padding: 4px 2px; font-size: 12px; }
+  label.check { color: var(--dim); display: flex; align-items: center; gap: 5px; cursor: pointer; margin: 6px 0; }
+  .viewbar label.check { margin: 0; }
+  label.check[hidden] { display: none; }
+  .stage {
+    flex: 1 1 auto; min-height: 0; position: relative; overflow: hidden; background:
+      repeating-conic-gradient(#191b21 0% 25%, #1d1f26 0% 50%) 50% / 16px 16px;
+    touch-action: none;
+  }
+  .stage canvas#view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+  .stage canvas#view.drag { cursor: grabbing; }
+  .stage canvas#view.crop { cursor: move; }
+  #loupe {
+    position: absolute; width: 240px; height: 240px; border-radius: 50%; pointer-events: none;
+    border: 2px solid var(--accent); box-shadow: 0 4px 22px #000a; display: none; background: #fff;
+  }
+  #loupeLabel { position: absolute; pointer-events: none; font-size: 11px; color: #fff; text-shadow: 0 0 3px #000; display: none; }
+  #banner {
+    position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 3;
+    background: var(--panel); border: 1px solid var(--accent); border-radius: 6px; padding: 8px 12px;
+    display: flex; gap: 10px; align-items: center; box-shadow: 0 4px 18px #0009;
+  }
+  #banner[hidden] { display: none; }
+
+  .drop {
+    border: 1px dashed var(--line); border-radius: 6px; height: 96px; cursor: pointer;
+    display: grid; place-items: center; overflow: hidden; color: var(--dim); text-align: center;
+    background: #ffffff08; font-size: 12px; padding: 4px;
+  }
+  .drop.over { border-color: var(--accent); color: var(--accent); }
+  .drop img { max-width: 100%; max-height: 86px; display: block; }
+  .name { font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+  .chip { border: 1px solid var(--warn); color: var(--warn); border-radius: 4px; padding: 0 5px; font: 12px ui-monospace, Consolas, monospace; }
+  progress { width: 100%; height: 10px; accent-color: var(--accent); }
+
+  footer {
+    flex: 0 0 auto; border-top: 1px solid var(--line); padding: 6px 12px;
+    display: flex; gap: 18px; align-items: center; color: var(--dim);
+    font-variant-numeric: tabular-nums; font-size: 12px; flex-wrap: wrap;
+  }
+  footer b { color: var(--text); font-weight: 600; }
+  #status { margin-left: auto; }
+  .warn { color: var(--warn); }
+  .bad { color: var(--bad); }
+  .note { color: var(--dim); font-size: 11px; margin: 6px 0 0; }
+  .note.warn { color: var(--warn); }
+  .note[hidden] { display: none; }
+  footer .note { margin: 0; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+  @media (max-width: 760px) {
+    html, body { height: auto; }
+    body { overflow: auto; }
+    main { flex-direction: column; }
+    aside { order: 1; width: auto; flex: 0 0 auto; border-right: 0; border-top: 1px solid var(--line); overflow-y: visible; }
+    .stage { height: 60vh; min-height: 240px; flex: 0 0 auto; }
+    .viewbar .spacer { display: none; }
+    .row label { flex: 0 0 92px; }
+    header { position: sticky; top: 0; z-index: 2; background: var(--bg); }
+    #status { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>LetterTone</h1>
+  <span class="sub">text &rarr; a poster whose letter weights draw an image</span>
+  <div class="buttons">
+    <button class="mini" id="undo" title="Undo (Ctrl+Z)" disabled>&#8630; Undo</button>
+    <button class="mini" id="redo" title="Redo (Ctrl+Shift+Z)" disabled>&#8631; Redo</button>
+    <button class="mini" id="openProject" title="Open a saved project (.json)">Open…</button>
+    <button class="mini" id="saveProject" title="Save the project as one file">Save</button>
+    <input type="file" id="projectFile" accept=".json,application/json" hidden>
+  </div>
+</header>
+
+<main>
+  <aside>
+    <details open>
+      <summary><span class="step">1</span> Image</summary>
+      <div class="body">
+        <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose an image">Drop an image or click</div>
+        <div class="name" id="imageName"></div>
+        <input type="file" id="imageFile" accept="image/*" hidden>
+        <div class="row">
+          <label for="zoom">Crop zoom</label>
+          <input type="range" id="zoom" min="1" max="4" step="0.05" value="1">
+          <span class="val" id="zoomVal">1.00×</span>
+        </div>
+        <div class="buttons"><button class="mini" id="editCrop">Move the crop…</button> <button class="mini" id="resetCrop">Reset crop</button></div>
+        <div class="row">
+          <label for="brightness">Brightness</label>
+          <input type="range" id="brightness" min="-100" max="100" step="1" value="0">
+          <span class="val" id="brightnessVal">0</span>
+        </div>
+        <div class="row">
+          <label for="contrast">Contrast</label>
+          <input type="range" id="contrast" min="-100" max="100" step="1" value="0">
+          <span class="val" id="contrastVal">0</span>
+        </div>
+        <div class="row">
+          <label for="midtones">Midtones</label>
+          <input type="range" id="midtones" min="-100" max="100" step="1" value="0">
+          <span class="val" id="midtonesVal">0</span>
+        </div>
+        <div class="row">
+          <label for="smoothing">Smoothing</label>
+          <input type="range" id="smoothing" min="0" max="3" step="0.05" value="0.5">
+          <span class="val" id="smoothingVal">0.50 mm</span>
+        </div>
+        <label class="check"><input type="checkbox" id="compress" checked> Fit tones to what the letters can reach</label>
+        <p class="note warn" id="lowResNote" hidden></p>
+        <p class="note">The image is cropped to the letter grid&rsquo;s shape. Tones are measured in linear light, the way ink and paper mix from a distance. <i>Smoothing</i> blurs fine detail that letters cannot follow.</p>
+      </div>
+    </details>
+
+    <details open>
+      <summary><span class="step">2</span> Text</summary>
+      <div class="body">
+        <textarea id="text" rows="6" spellcheck="false" aria-label="Poster text"></textarea>
+        <div class="buttons" style="margin-top:4px">
+          <button class="mini" id="loadText">Load .txt…</button>
+          <span class="note" id="textCount" style="margin:0"></span>
+        </div>
+        <input type="file" id="textFile" accept=".txt,text/plain" hidden>
+        <div class="row">
+          <label for="fill">Fill</label>
+          <select id="fill">
+            <option value="repeat">Repeat to fill the poster</option>
+            <option value="once">Fit once (sizes the letters)</option>
+            <option value="cut">Once, cut off when full</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="caps">Letters</label>
+          <select id="caps">
+            <option value="caps">All capitals</option>
+            <option value="typed">As typed</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="spaces">Spaces</label>
+          <select id="spaces">
+            <option value="dot">A dot that can grow</option>
+            <option value="blank">Blank</option>
+            <option value="remove">Removed</option>
+          </select>
+        </div>
+        <div class="group" id="unsupportedGroup" hidden>
+          <p class="note warn" id="unsupportedNote"></p>
+          <div class="chips" id="unsupportedChips"></div>
+          <div class="row">
+            <label for="unsupported">Those characters</label>
+            <select id="unsupported">
+              <option value="skip">Skip them</option>
+              <option value="replace">Replace them with…</option>
+            </select>
+            <input type="text" id="replaceWith" value="?" maxlength="1" size="2" aria-label="Replacement character" style="width:34px;background:#12131a;color:var(--text);border:1px solid var(--line);border-radius:4px;padding:3px 6px">
+          </div>
+        </div>
+        <div class="group" id="tooLongGroup" hidden>
+          <p class="note warn" id="tooLongNote"></p>
+          <button class="mini" id="useFitSize">Use that letter size</button>
+        </div>
+        <p class="note">Text runs edge to edge and breaks at any character. Accents are dropped (é &rarr; e) and curly quotes made straight.</p>
+      </div>
+    </details>
+
+    <details open>
+      <summary><span class="step">3</span> Poster</summary>
+      <div class="body">
+        <div class="row">
+          <label for="paper">Paper</label>
+          <select id="paper"></select>
+        </div>
+        <div class="group" id="customGroup" hidden>
+          <div class="row">
+            <label for="paperW">Size</label>
+            <input type="number" id="paperW" min="20" max="5000" step="1" value="594" aria-label="Width in mm">
+            <span class="unit">×</span>
+            <input type="number" id="paperH" min="20" max="5000" step="1" value="841" aria-label="Height in mm">
+            <span class="unit">mm</span>
+          </div>
+        </div>
+        <div class="row">
+          <label>Orientation</label>
+          <div class="seg" id="orientSeg" role="group" aria-label="Orientation">
+            <button data-orient="portrait" aria-pressed="true">Portrait</button>
+            <button data-orient="landscape" aria-pressed="false">Landscape</button>
+          </div>
+        </div>
+        <div class="row">
+          <label for="margin">Margins</label>
+          <input type="number" id="margin" min="0" max="200" step="1" value="0">
+          <span class="unit">mm</span>
+        </div>
+        <div class="row">
+          <label for="cellW">Letter size</label>
+          <input type="number" id="cellW" min="1" max="40" step="0.1" value="3">
+          <span class="unit" id="cellUnit">× 4.5 mm</span>
+        </div>
+        <p class="note" id="gridNote"></p>
+        <p class="note">Each letter has a cell of 2 &times; 3 (width &times; height). Small letters show more of the image; big ones read from further away.</p>
+      </div>
+    </details>
+
+    <details open>
+      <summary><span class="step">4</span> Letters</summary>
+      <div class="body">
+        <div class="row">
+          <label>Thickness</label>
+          <div class="seg" id="varySeg" role="group" aria-label="How thickness varies">
+            <button data-vary="within" aria-pressed="true">Varies within letters</button>
+            <button data-vary="letter" aria-pressed="false">Per letter</button>
+          </div>
+        </div>
+        <div class="row">
+          <label for="thinnest">Thinnest stroke</label>
+          <input type="number" id="thinnest" min="0.03" max="2" step="0.01" value="0.1">
+          <span class="unit">mm</span>
+        </div>
+        <div class="row">
+          <label for="thickest">Thickest stroke</label>
+          <input type="number" id="thickest" min="0.1" max="20" step="0.05" value="1.5">
+          <span class="unit">mm</span>
+        </div>
+        <div class="row">
+          <label for="gap">Smallest gap</label>
+          <input type="number" id="gap" min="0.03" max="3" step="0.01" value="0.2">
+          <span class="unit">mm</span>
+        </div>
+        <div class="row">
+          <label for="legibility">Legibility limit</label>
+          <input type="range" id="legibility" min="50" max="150" step="5" value="100">
+          <span class="val" id="legibilityVal">100%</span>
+        </div>
+        <p class="note" id="legibilityNote"></p>
+        <p class="note" id="reachNote"></p>
+        <div class="buttons"><button class="mini" id="showSpecimen">Show every letter at five weights</button></div>
+      </div>
+    </details>
+
+    <details open>
+      <summary><span class="step">5</span> Export</summary>
+      <div class="body">
+        <div class="row">
+          <label for="stripPaper">Test strip</label>
+          <select id="stripPaper"><option value="A4">A4</option><option value="Letter">US Letter</option></select>
+          <button class="mini" id="exportStrip">Print test…</button>
+        </div>
+        <div class="row">
+          <label for="closedGap">Widest closed gap</label>
+          <select id="closedGap"></select>
+        </div>
+        <p class="note" id="spreadNote">Print the test strip at 100%, find the widest gap in its ladder that closed up, and choose it here. Every edge is then drawn thinner by half that, the ink spread.</p>
+        <div class="row">
+          <label for="format">Format</label>
+          <select id="format">
+            <option value="pdf">PDF (for printing)</option>
+            <option value="svg">SVG (for editing)</option>
+            <option value="png">PNG (for screens)</option>
+          </select>
+        </div>
+        <div class="group" id="pdfGroup">
+          <label class="check"><input type="checkbox" id="bleed"> 3 mm bleed</label>
+          <label class="check"><input type="checkbox" id="cropMarks"> Crop marks</label>
+          <label class="check"><input type="checkbox" id="textLayer"> Selectable text (invisible layer)</label>
+          <div class="row">
+            <label for="tile">Pages</label>
+            <select id="tile">
+              <option value="off">One poster-size page</option>
+              <option value="A4">Tiled on A4</option>
+              <option value="Letter">Tiled on US Letter</option>
+            </select>
+          </div>
+          <div class="row" id="overlapRow" hidden>
+            <label for="overlap">Overlap</label>
+            <input type="number" id="overlap" min="0" max="50" step="1" value="10">
+            <span class="unit">mm</span>
+          </div>
+        </div>
+        <div class="row" id="dpiRow" hidden>
+          <label for="pngDpi">Resolution</label>
+          <select id="pngDpi">
+            <option value="72">72 dpi</option>
+            <option value="150" selected>150 dpi</option>
+            <option value="300">300 dpi</option>
+          </select>
+        </div>
+        <div class="buttons" style="margin-top:6px">
+          <button class="primary" id="exportPoster">Export poster</button>
+          <button class="mini" id="cancelExport" hidden>Cancel</button>
+        </div>
+        <div id="progressBox" hidden>
+          <progress id="progress" max="1" value="0"></progress>
+          <p class="note" id="progressNote" aria-live="polite"></p>
+        </div>
+        <p class="note">PDF and SVG are filled outlines in 100% black only: no grays, no strokes, no fonts. The PDF is at true size.</p>
+      </div>
+    </details>
+  </aside>
+
+  <section class="preview">
+    <div class="viewbar">
+      <div class="seg" id="viewSeg" role="group" aria-label="View">
+        <button data-view="poster" aria-pressed="true">Poster</button>
+        <button data-view="crop" aria-pressed="false">Crop</button>
+        <button data-view="specimen" aria-pressed="false">Letters</button>
+      </div>
+      <div class="seg" role="group" aria-label="Zoom">
+        <button id="zoomFit" title="Whole poster (0)">Fit</button>
+        <button id="zoomActual" title="Actual print size (1)">100%</button>
+      </div>
+      <span class="val" id="zoomLabel"></span>
+      <label class="check"><input type="checkbox" id="loupeOn"> Loupe</label>
+      <label class="check"><input type="checkbox" id="squintOn"> Squint</label>
+      <input type="range" id="squintD" min="0.5" max="10" step="0.5" value="3" aria-label="Viewing distance" hidden>
+      <span class="val" id="squintVal" hidden>3 m</span>
+      <label for="compare" class="sr">Compare</label>
+      <select id="compare" title="Compare with the image">
+        <option value="off">Compare: off</option>
+        <option value="side">Side by side</option>
+        <option value="wipe">Wipe</option>
+      </select>
+      <input type="range" id="wipe" min="0" max="100" step="1" value="50" aria-label="Wipe position" hidden>
+      <label class="check"><input type="checkbox" id="warnOn"> Tone warnings</label>
+      <div class="spacer"></div>
+      <span id="hint" class="note"></span>
+    </div>
+    <div class="stage" id="stage">
+      <canvas id="view" tabindex="0" aria-label="Poster preview. Arrow keys pan, plus and minus zoom, 0 fits, 1 shows actual size."></canvas>
+      <canvas id="loupe" width="240" height="240" aria-hidden="true"></canvas>
+      <span id="loupeLabel"></span>
+      <div id="banner" hidden><span id="bannerText"></span><button class="mini primary" id="bannerYes">Restore</button><button class="mini" id="bannerNo">Dismiss</button></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span><b id="statGrid">—</b></span>
+  <span>letters <b id="statLetter">—</b></span>
+  <span title="The coverage range tones were fitted into">tones <b id="statRange">—</b></span>
+  <span>mean ink <b id="statInk">—</b></span>
+  <span id="statWarnWrap">warnings <b id="statWarn">—</b></span>
+  <span>plan <b id="statTime">—</b></span>
+  <span id="status" role="status" aria-live="polite">loading…</span>
+</footer>
+
+<script>
+  // A CLASSIC script, deliberately: it still runs when the module graph does
+  // not. Opened from the filesystem the app's imports are CORS-blocked before
+  // any of its code executes, so the UI renders but nothing ever responds.
+  if (location.protocol === 'file:') {
+    var b = document.createElement('div');
+    b.style.cssText = 'position:fixed;inset:0;z-index:99;background:#fff;color:#222;' +
+      'font:14px/1.6 system-ui,sans-serif;padding:40px;max-width:640px;margin:auto;height:max-content';
+    b.innerHTML =
+      '<h2>This page has to be served over HTTP</h2>' +
+      '<p>Browsers block ES module imports from <code>file://</code>, so the app cannot ' +
+      'load its code. No install needed — run the bundled server from this folder:</p>' +
+      '<pre style="background:#f4f4f4;padding:10px">powershell -ExecutionPolicy Bypass -File serve.ps1</pre>' +
+      '<p>then open <a href="http://localhost:8080/">http://localhost:8080/</a>. ' +
+      'Any other static server works too.</p>';
+    document.body.appendChild(b);
+  }
+</script>
+<script type="module" src="./src/app.js"></script>
+</body>
+</html>
