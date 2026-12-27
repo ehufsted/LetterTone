@@ -5,15 +5,17 @@
 // from these. `letters.set` names the skeleton set, so a saved poster keeps
 // exporting the same shapes after the letterforms are improved.
 
+import { DEFAULT_CHARSET } from './skeletons.js';
+
 export const APP_VERSION = '1.0.0';
 export const FORMAT = 'lettertone-project';
 export const FORMAT_VERSION = 1;
 
 export const DEFAULTS = {
   image: { crop: { cx: 0.5, cy: 0.5, zoom: 1 }, brightness: 0, contrast: 0, midtones: 0, saturation: 0, smoothing: 0.5, compress: true },
-  text: { text: '', fill: 'repeat', caps: true, spaces: 'dot', unsupported: 'skip', replaceWith: '?', stripPunct: false },
+  text: { text: '', fill: 'repeat', caps: true, spaces: 'dot', unsupported: 'skip', replaceWith: '?', stripPunct: false, source: 'text', charset: DEFAULT_CHARSET, shape: 0.5 },
   poster: { paper: 'A1', width: 594, height: 841, orientation: 'portrait', margin: 0, cellW: 3 },
-  letters: { set: 1, thinnest: 0.1, thickest: 1.5, gap: 0.2, legibility: 1, vary: 'within', diffuse: true },
+  letters: { set: 1, thinnest: 0.1, thickest: 1.5, gap: 0.2, legibility: 1, vary: 'letter', diffuse: true, weight: 0.5 },
   color: { mode: 'black', auto: true, paper: '#ffffff', count: 4, inks: ['#1b2547', '#c8372d', '#1d4e9e', '#e8b923', '#2f7d4f', '#7a3e9d', '#e07b28', '#5c5c5c'] },
   print: { format: 'pdf', spread: 0, bleed: false, cropMarks: false, tile: 'off', overlap: 10, textLayer: false, pngDpi: 150, stripPaper: 'A4' },
 };

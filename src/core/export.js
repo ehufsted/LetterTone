@@ -19,6 +19,7 @@ import { PdfDoc, PT_PER_MM, fmt, pdfString } from './pdf.js';
 import { PAPERS, CELL_ASPECT } from './layout.js';
 import { makePlan, MAP_X, MAP_Y } from './plan.js';
 import { APP_VERSION } from './project.js';
+import { makeChooserPlan } from './choose.js';
 import { encodeSRGB } from './tone.js';
 
 /** Fitting tolerance, mm. Half the 0.02 mm budget: at 0.02 the fits bulge
@@ -304,7 +305,13 @@ export async function testStripPDF(result, trace, deflate, { paper = 'A4', name 
   for (let i = 0; i < rg.cols * rg.rows; i++) rampChars.push(textChars.length ? textChars[i % textChars.length] : 'A');
   const C = new Float32Array(rg.cols * MAP_X * rg.rows * MAP_Y);
   for (let y = 0; y < rg.rows * MAP_Y; y++) for (let x = 0; x < rg.cols * MAP_X; x++) C[y * rg.cols * MAP_X + x] = Math.floor(x / (bc * MAP_X)) / (steps - 1);
-  const rplan = makePlan(rg, rampChars, C, { ...s, image: { ...s.image, compress: false }, letters: { ...s.letters, vary: 'letter' } });
+  // fitted characters: the ramp is drawn as the poster is, one weight with
+  // characters chosen for each step; otherwise the text's letters, thicker per step
+  const fitted = s.text.source === 'choose';
+  const rplan = fitted
+    ? makeChooserPlan(rg, C, { ...s, image: { ...s.image, compress: false } })
+    : makePlan(rg, rampChars, C, { ...s, image: { ...s.image, compress: false }, letters: { ...s.letters, vary: 'letter' } });
+  if (fitted) rampChars.splice(0, rampChars.length, ...rplan.chars);
   const rampRefs = [];
   // each block sits in its own slot: shift block k right by k * (blockW - bc * cw)
   for (let k = 0; k < steps; k++) {

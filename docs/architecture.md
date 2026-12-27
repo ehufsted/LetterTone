@@ -86,6 +86,31 @@ edge − margin), with ink where f > 0.
   centerline (length-weighted). The deviations cancel to first order, so the
   cell keeps its planned coverage.
 
+## Fitted characters
+
+`core/choose.js` (`text.source: 'choose'`). Every letter is drawn at one
+radius R (from `letters.weight`, never under the thinnest), and the program
+picks each cell's character.
+
+- **Candidates.** The allowed characters whose legibility limit is at least
+  R; heavier characters would close up and are left out. Each has its
+  coverage at R and a 6 × 9 pattern of where its ink falls
+  (`glyphs.patternAt`), on the same grid as the wanted coverage map. The
+  space is a blank cell.
+- **Choice.** Cells are visited in serpentine order. Each candidate is scored
+  as `shape × mean squared pattern difference + (1 − shape) × squared mean
+  difference`, and the best is kept. With error diffusion on, the tone a cell
+  misses passes on with Floyd–Steinberg weights.
+- **The plan.** makePlan runs on the chosen characters with blank spaces, one
+  weight per letter and no diffusion of its own. Every vertex is then set to
+  R, and each cell's achieved coverage to its character's coverage at R. Tone
+  warnings compare the wanted tone with the whole set's range.
+- **In color,** makeColorPlan is given no characters. Every cell can then
+  reach the set's range, the coverage map is built as usual, and the
+  characters are chosen for it before the inks are solved or assigned.
+- **Tones.** In black, *Fit tones* compresses the image into the set's
+  coverage range.
+
 ## Color
 
 `core/color.js`. Seen from afar, every cell mixes the background P and its

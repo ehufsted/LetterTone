@@ -29,6 +29,7 @@
 
 import { makePlan, glyphInfo, strokeLimits, MAP_X, MAP_Y } from './plan.js';
 import { encodeSRGB } from './tone.js';
+import { chooserFor, chooseChars, uniformPlan } from './choose.js';
 
 const CHARGE = 4;          // ΔE per unit of mean coverage, in the background search
 const ERR_CAP = 0.15;      // largest color error a cell passes on, per channel
@@ -245,12 +246,18 @@ function spread(err, g, i, dx, e) {
  * A plan for a color mode: makePlan's plan plus plan.color =
  * {mode, paper, inks (n*3, per cell), palette (palette modes), dE}.
  * @param maps  the wanted color map {R, G, B}, (cols*MAP_X) x (rows*MAP_Y)
+ * @param chars the cell characters, or null to fit characters (choose.js):
+ *              they are then picked for the coverage map built here
  */
 export function makeColorPlan(g, chars, maps, s) {
   const col = s.color;
   const n = g.cols * g.rows, mw = g.cols * MAP_X, mh = g.rows * MAP_Y;
   const T = cellTargets(maps, g);
-  const reach = cellReach(g, chars, s);
+  // fitted characters (chars null): every cell can reach what the whole set reaches
+  const ch = chars ? null : chooserFor(g, s);
+  const reach = ch
+    ? { cMin: new Float32Array(n).fill(ch.cands.lo), cMax: new Float32Array(n).fill(ch.cands.hi) }
+    : cellReach(g, chars, s);
   const idx = sampleIdx(n);
   const palMode = col.mode === 'palette' || col.mode === 'duotone';
   const diffuse = s.letters.diffuse !== false;   // off: no color error passes between letters
@@ -319,7 +326,9 @@ export function makeColorPlan(g, chars, maps, s) {
       }
     }
   }
-  const plan = makePlan(g, chars, C, { ...s, image: { ...s.image, compress: false } });
+  const plan = ch
+    ? uniformPlan(g, chooseChars(g, C, ch.cands, ch), C, s, ch)
+    : makePlan(g, chars, C, { ...s, image: { ...s.image, compress: false } });
 
   // inks per cell
   const inks = new Float32Array(3 * n);
