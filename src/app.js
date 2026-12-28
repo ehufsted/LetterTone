@@ -55,6 +55,7 @@ engine.onmessage = async (ev) => {
     if (renderAgain) { renderAgain = false; requestRender(); }
     return;
   }
+  if (m.type === 'auto') { onAuto(m); return; }
   if (m.type === 'progress') { if (m.id === state.exportId) showProgress(m.f, m.stage); return; }
   if (m.type === 'file') { if (m.id === state.exportId) onFile(m); return; }
   if (m.type === 'cancelled') { if (m.id === state.exportId) endExport('Export cancelled.'); return; }
@@ -729,6 +730,48 @@ const CHARSETS = {
 for (const [id, set] of Object.entries(CHARSETS)) {
   $(id).addEventListener('click', () => { state.settings.text.charset = set; syncControls(); commit(); replan(0); });
 }
+
+// ---------- automatic settings ----------
+
+// Each request remembers the settings and image it was asked about: an
+// answer that arrives after either has changed is stale and is dropped,
+// rather than overwriting what the user has done since.
+const autoPending = new Map();   // id -> {what, key, image}
+const autoKey = () => JSON.stringify(state.settings);
+function requestAuto(what) {
+  const id = nextId();
+  autoPending.set(id, { what, key: autoKey(), image: state.image });
+  setStatus(what === 'levels' ? 'measuring the image…' : 'trying stroke weights…');
+  engine.postMessage({ type: 'auto', id, what, settings: state.settings });
+}
+function onAuto(m) {
+  const req = autoPending.get(m.id);
+  if (!req) return;
+  autoPending.delete(m.id);
+  if (req.key !== autoKey() || req.image !== state.image) { setStatus('automatic setting dropped: things changed while it was worked out'); return; }
+  const v = m.values;
+  // the result stays in a note (the status line is overwritten by the replan)
+  if (m.what === 'levels') {
+    Object.assign(state.settings.image, { brightness: v.brightness, contrast: v.contrast, midtones: v.midtones });
+    showNote('autoLevelsNote', `Auto levels: brightness ${Math.round(v.brightness * 100)}, contrast ${Math.round(v.contrast * 100)}, midtones ${Math.round(v.midtones * 100)}.`);
+  } else {
+    state.settings.letters.weight = v.weight;
+    showNote('autoWeightNote', `Auto chose ${v.weight} mm: the characters reach ${Math.round(v.lo * 100)}–${Math.round(v.hi * 100)}% ink` +
+      (v.excluded.length ? `, leaving out ${v.excluded.length}.` : ', leaving none out.'));
+  }
+  syncControls(); commit(); replan(0);
+}
+function showNote(id, text) { const el = $(id); el.textContent = text; el.hidden = !text; }
+// a hand on the controls makes the automatic note out of date
+for (const id of ['brightness', 'contrast', 'midtones']) $(id).addEventListener('input', () => showNote('autoLevelsNote', ''));
+$('weight').addEventListener('change', () => showNote('autoWeightNote', ''));
+$('autoLevels').addEventListener('click', () => requestAuto('levels'));
+$('autoWeight').addEventListener('click', () => requestAuto('weight'));
+$('resetTones').addEventListener('click', () => {
+  Object.assign(state.settings.image, { brightness: 0, contrast: 0, midtones: 0 });
+  showNote('autoLevelsNote', '');
+  syncControls(); commit(); replan(0);
+});
 
 // ---------- help, project name, New, presets ----------
 

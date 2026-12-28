@@ -10,6 +10,7 @@
 //   {type:'export', id, kind, name}      kind: pdf | svg | png | strip;
 //                                        answers 'progress'..., then 'file'
 //   {type:'cancel', id}                  stop that export; answers 'cancelled'
+//   {type:'auto', id, what, settings}    what: levels | weight; answers 'auto'
 // Every answer carries the request's id; the app drops stale ones.
 
 import { Pipeline } from './pipeline.js';
@@ -197,6 +198,11 @@ self.onmessage = async (ev) => {
       return;
     }
     if (msg.type === 'specimen') { specimen(msg); return; }
+    if (msg.type === 'auto') {
+      const values = msg.what === 'levels' ? pipe.autoLevels(msg.settings) : pipe.autoWeight(msg.settings);
+      post({ type: 'auto', id: msg.id, what: msg.what, values });
+      return;
+    }
     if (msg.type === 'export') { await doExport(msg); return; }
     if (msg.type === 'cancel') {
       const ex = exports.get(msg.id);

@@ -25,13 +25,16 @@ the current mode are hidden.
 
 1. **Image.** Drop an image or click to choose one. *Edit crop…* (or the
    *Crop* view) drags the crop, and the wheel zooms it. *Brightness*,
-   *Contrast* and *Midtones* work on lightness. *Smoothing* blurs detail the
+   *Contrast* and *Midtones* work on lightness; *Auto levels* sets
+   them so the image runs from black to white with its middle tones at middle
+   gray (*Reset tones* puts them back to 0). *Smoothing* blurs detail the
    letters cannot follow. *Saturation* (color modes only) makes colors stronger
    or grayer at the same lightness. *Fit tones* compresses the image into the range most
    of the text's letters can reach.
 2. **Text.** *Letters from*: *My text*, or *Fitted to the image*. Fitted
    characters ignore the text: every letter is drawn at one *Stroke weight*
-   (under Letters), and for each cell the program picks, from the
+   (under Letters; *Auto* picks the weight that loses the least of the
+   image's tones, never leaving out more than half the characters), and for each cell the program picks, from the
    *Characters* you allow, the one that renders that patch of the image best.
    *Match shapes* sets how much that choice looks at where the strokes fall
    (0%: darkness only), and *Variety* how much it avoids repeating a
