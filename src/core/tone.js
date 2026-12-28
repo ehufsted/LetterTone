@@ -152,6 +152,32 @@ export function toneCurve({ brightness = 0, contrast = 0, midtones = 0 } = {}) {
 }
 
 /**
+ * Tone settings that stretch an image's lightness to the full range: the
+ * darkest 1% to black, the lightest 1% to white (contrast and brightness),
+ * and the median to middle gray (midtones). The inverse of toneCurve, with
+ * each setting clamped to its slider's -1..1 and rounded to its 1% steps.
+ * @param Y  linear luminance samples (with no tone settings applied)
+ */
+export function autoLevels(Y) {
+  const step = Math.max(1, Math.floor(Y.length / 200000));
+  const L = [];
+  for (let i = 0; i < Y.length; i += step) L.push(toL(Math.max(0, Math.min(1, Y[i]))));
+  L.sort((a, b) => a - b);
+  const at = (q) => L[Math.min(L.length - 1, Math.max(0, Math.round(q * (L.length - 1))))];
+  const lo = at(0.01), hi = at(0.99), med = at(0.5);
+  const clamp = (v) => Math.round(Math.max(-1, Math.min(1, v)) * 100) / 100;
+  if (!(hi - lo > 1e-3)) return { brightness: 0, contrast: 0, midtones: 0 };
+  const contrast = clamp(Math.log(1 / (hi - lo)) / 1.5);
+  const k = Math.exp(1.5 * contrast);
+  // (L - 0.5) k + 0.5 + 0.5 b = 0 at the dark end
+  const brightness = clamp(-2 * ((lo - 0.5) * k + 0.5));
+  const m = Math.max(0.02, Math.min(0.98, (med - 0.5) * k + 0.5 + 0.5 * brightness));
+  // m^g = 0.5, and g = 2^(-1.5 midtones)
+  const midtones = clamp(-Math.log2(Math.log(0.5) / Math.log(m)) / 1.5);
+  return { brightness, contrast, midtones };
+}
+
+/**
  * The wanted coverage map: the crop resampled to mw x mh in linear light,
  * smoothed (sigma in map samples), the tone controls applied, as 1 - Y.
  */

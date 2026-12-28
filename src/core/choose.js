@@ -41,7 +41,7 @@ export function uniformRadius(g, letters, print = {}) {
  * @returns {{list: [{ch, cov, pat}], excluded: string[], unsupported: string[], lo, hi}}
  *   ch null for the blank space; lo..hi the coverage range they span
  */
-export function candidates(charset, set, R, lim) {
+export function candidates(charset, set, R, lim, { patterns = true } = {}) {
   const supported = new Set(charsOf(set));
   const list = [], excluded = [], unsupported = [];
   const seen = new Set();
@@ -52,7 +52,7 @@ export function candidates(charset, set, R, lim) {
     if (!supported.has(ch)) { unsupported.push(ch); continue; }
     const { rLim } = legibilityLimit(ch, set, lim.rThin, lim.gap);
     if (R > Math.max(lim.rThin, lim.k * rLim) + 1e-9) { excluded.push(ch); continue; }
-    list.push({ ch, cov: coverageTable(ch, set, lim.margin).cov(R), pat: patternAt(ch, set, R, lim.margin, MAP_X, MAP_Y) });
+    list.push({ ch, cov: coverageTable(ch, set, lim.margin).cov(R), pat: patterns ? patternAt(ch, set, R, lim.margin, MAP_X, MAP_Y) : null });
   }
   let lo = Infinity, hi = -Infinity;
   for (const c of list) { lo = Math.min(lo, c.cov); hi = Math.max(hi, c.cov); }
@@ -118,6 +118,51 @@ export function chooseChars(g, C, cands, { shape = 0.5, diffuse = true, variety 
     }
   }
   return out;
+}
+
+/** Charge, in mean tone lost, for leaving out every character of the set. */
+const EXCLUDE = 0.2;
+
+/**
+ * The stroke weight (mm, 0.05 steps) that best fits the image: for each
+ * weight, the mean tone the cells would lose because it lies outside what
+ * the usable characters reach, plus EXCLUDE times the share of the set left
+ * out because it would close up, never past the weight that leaves out more
+ * than half of them (a dark image would otherwise trade away most of its
+ * characters for darkness). Ties go to the lighter weight, which reads
+ * better: once every tone is reachable, only lighter weights keep more
+ * characters.
+ * @param C  the wanted coverage map (before any fitting of tones)
+ * @returns {{weight, lo, hi, excluded, loss}}
+ */
+export function autoWeight(g, C, s) {
+  const n = g.cols * g.rows, mw = g.cols * MAP_X;
+  const t = new Float32Array(n);
+  for (let r = 0; r < g.rows; r++) {
+    for (let c = 0; c < g.cols; c++) {
+      let sum = 0;
+      for (let y = 0; y < MAP_Y; y++) { const b = (r * MAP_Y + y) * mw + c * MAP_X; for (let x = 0; x < MAP_X; x++) sum += C[b + x]; }
+      t[r * g.cols + c] = sum / (MAP_X * MAP_Y);
+    }
+  }
+  const lim = strokeLimits(g, s.letters, s.print);
+  const set = s.letters.set || 1, charset = s.text.charset ?? DEFAULT_CHARSET;
+  const w0 = Math.max(0.05, Math.ceil((s.letters.thinnest ?? 0.1) * 20) / 20);
+  const wMax = Math.min(4, g.cw * 0.6);
+  let best = null;
+  for (let w = w0; w <= wMax + 1e-9; w = Math.round((w + 0.05) * 100) / 100) {
+    const R = uniformRadius(g, { ...s.letters, weight: w }, s.print);
+    const cand = candidates(charset, set, R, lim, { patterns: false });
+    const drawn = cand.list.filter((x) => x.ch !== null).length;
+    // heavier only leaves out more; and never trade away over half the set
+    if (!drawn || cand.excluded.length > drawn) break;
+    let loss = 0;
+    for (let i = 0; i < n; i++) loss += Math.max(0, cand.lo - t[i], t[i] - cand.hi);
+    loss /= n;
+    const score = loss + EXCLUDE * cand.excluded.length / (cand.excluded.length + drawn);
+    if (!best || score < best.score - 1e-9) best = { weight: w, score, loss, lo: cand.lo, hi: cand.hi, excluded: cand.excluded };
+  }
+  return best || { weight: w0, score: 0, loss: 0, lo: 0, hi: 0, excluded: [] };
 }
 
 /** The chooser's setup for a grid: radius, candidates, and its settings. */

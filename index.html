@@ -217,6 +217,8 @@
           <input type="range" id="midtones" min="-100" max="100" step="1" value="0">
           <span class="val" id="midtonesVal">0</span>
         </div>
+        <div class="buttons"><button class="mini" id="autoLevels" title="Stretch the image to full black and white, with its middle tones at middle gray">Auto levels</button> <button class="mini" id="resetTones">Reset tones</button></div>
+        <p class="note" id="autoLevelsNote" hidden></p>
         <div class="row" id="saturationRow" hidden>
           <label for="saturation">Saturation</label>
           <input type="range" id="saturation" min="-100" max="100" step="1" value="0">
@@ -229,7 +231,7 @@
         </div>
         <label class="check" id="compressRow"><input type="checkbox" id="compress" checked> Fit tones to what the letters can reach</label>
         <p class="note warn" id="lowResNote" hidden></p>
-        <p class="note help">The image is cropped to the letter grid&rsquo;s shape: <i>Edit crop</i> (or the Crop view) to move it, the wheel to zoom. Tones are measured in linear light, the way ink and paper mix from a distance. <i>Smoothing</i> blurs fine detail that letters cannot follow. <i>Fit tones</i> squeezes the image into the range the letters can reach (black only); <i>Saturation</i> makes colors stronger or grayer (color only).</p>
+        <p class="note help">The image is cropped to the letter grid&rsquo;s shape: <i>Edit crop</i> (or the Crop view) to move it, the wheel to zoom. Tones are measured in linear light, the way ink and paper mix from a distance. <i>Smoothing</i> blurs fine detail that letters cannot follow. <i>Auto levels</i> sets Brightness, Contrast and Midtones so the image runs from black to white with its middle tones at middle gray. <i>Fit tones</i> squeezes the image into the range the letters can reach (black only); <i>Saturation</i> makes colors stronger or grayer (color only).</p>
       </div>
     </details>
 
@@ -259,8 +261,9 @@
             <input type="range" id="variety" min="0" max="100" step="5" value="0">
             <span class="val" id="varietyVal">0%</span>
           </div>
+          <p class="note" id="autoWeightNote" hidden></p>
           <p class="note" id="chooseNote"></p>
-          <p class="note help">Every letter is drawn at one weight (set under Letters), and for each cell the program picks the character that renders that patch of the image best: by its darkness only at 0% <i>Match shapes</i>, by where its strokes fall at 100%. <i>Variety</i> avoids repeating a neighbor&rsquo;s character, so flat areas are less monotonous. A space in the set is a blank cell.</p>
+          <p class="note help">Every letter is drawn at one weight (set under Letters; <i>Auto</i> picks the weight that loses the least of the image&rsquo;s tones without leaving out many characters), and for each cell the program picks the character that renders that patch of the image best: by its darkness only at 0% <i>Match shapes</i>, by where its strokes fall at 100%. <i>Variety</i> avoids repeating a neighbor&rsquo;s character, so flat areas are less monotonous. A space in the set is a blank cell.</p>
         </div>
         <div class="group" id="textGroup">
         <textarea id="text" rows="6" spellcheck="false" aria-label="Poster text"></textarea>
@@ -368,7 +371,8 @@
         <div class="row" id="weightRow" hidden>
           <label for="weight">Stroke weight</label>
           <input type="number" id="weight" min="0.05" max="10" step="0.05" value="0.5">
-          <span class="unit">mm, every letter</span>
+          <span class="unit">mm</span>
+          <button class="mini" id="autoWeight" title="The weight that loses the least of the image's tones, without leaving out many characters">Auto</button>
         </div>
         <div class="row" id="varyRow">
           <label>Thickness</label>

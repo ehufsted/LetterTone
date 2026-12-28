@@ -7,6 +7,7 @@ import * as exporter from './export.js';
 import * as core from './core.js';
 import * as color from './color.js';
 import * as choose from './choose.js';
+import * as auto from './auto.js';
 
 export const SECTIONS = [
   ['core.glyphs', glyphs],
@@ -14,6 +15,7 @@ export const SECTIONS = [
   ['export', exporter],
   ['color', color],
   ['choose', choose],
+  ['auto', auto],
 ];
 
 /** Headless: run every section (or those named). */

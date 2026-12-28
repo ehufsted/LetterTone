@@ -5,10 +5,10 @@
 
 import { charsOf } from './core/skeletons.js';
 import { grid, fitCellWidth, normalizeText, fillCells, wrapFits } from './core/layout.js';
-import { planCrop, coverageMap, colorMaps } from './core/tone.js';
+import { planCrop, coverageMap, colorMaps, autoLevels } from './core/tone.js';
 import { makePlan, MAP_X, MAP_Y } from './core/plan.js';
 import { makeColorPlan } from './core/color.js';
-import { makeChooserPlan } from './core/choose.js';
+import { makeChooserPlan, autoWeight } from './core/choose.js';
 import { withDefaults } from './core/project.js';
 
 export { withDefaults };
@@ -21,6 +21,22 @@ export class Pipeline {
 
   /** @param luma {w, h, Y} linear luminance, with R, G, B (linear) for the color modes */
   setImage(luma) { this.luma = luma || WHITE; this.lumaId++; this.cache = {}; }
+
+  /** Tone settings that stretch this image's crop to the full range (tone.autoLevels). */
+  autoLevels(settingsIn) {
+    const r = this.run(settingsIn);
+    const { g, s } = r;
+    const sigma = (s.image.smoothing || 0) / (g.cw / MAP_X);
+    // the crop with NO tone settings: coverage is 1 - luminance
+    const C = coverageMap(this.luma, r.info.crop, g.cols * MAP_X, g.rows * MAP_Y, {}, sigma);
+    return autoLevels(C.map((c) => 1 - c));
+  }
+
+  /** The stroke weight that best fits the image (choose.autoWeight). */
+  autoWeight(settingsIn) {
+    const r = this.run(settingsIn);
+    return autoWeight(r.g, this.cache.map, r.s);
+  }
 
   /** Whether the text fits once in grid g (breaking at spaces wastes row ends). */
   fitsOnce(text, n0, s, g) {
