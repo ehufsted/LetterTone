@@ -86,6 +86,59 @@ edge − margin), with ink where f > 0.
   centerline (length-weighted). The deviations cancel to first order, so the
   cell keeps its planned coverage.
 
+## Error diffusion and cell shapes
+
+`core/diffuse.js`. Error diffusion works in image space, not cell to cell.
+Each letter covers a stretch of its row, in map columns. What it cannot
+reach goes to the next letter in the row, and onto the strips under it and
+beside it in the next row's error line, with Floyd–Steinberg's shares. A
+letter of the next row collects what lies under its own stretch.
+
+- On a regular grid this is exactly Floyd–Steinberg (tested against the old
+  loop).
+- It does not care how wide letters are, which is what proportional letters
+  need.
+- Shares follow the cell shape: each share is scaled by the square of its
+  neighbor's distance at 2 : 3 over its distance at this shape. Narrow cells,
+  whose rows are further apart, keep more of the error in the row.
+
+**Cell shapes** (`poster.aspect`, the height-to-width ratio):
+- `glyphSet(set, aspect)` names a stretched copy of a set, such as "1@2.5";
+  the usual 2 : 3 is the set number itself. Skeletons are stretched across
+  the cell before anything is measured, so distance fields, coverage tables
+  and legibility limits come out right for that shape, and strokes stay round.
+- The cell's width in units (`wu`, 2 at 2 : 3) travels with each template.
+- Grids carry `mapX × mapY` image samples per cell, kept square in mm: 9 down,
+  and 6 across at 2 : 3.
+- Strokes touch where their segments cross, even between vertices, so a
+  stretched X stays one letter.
+
+## Letter boxes and proportional letters
+
+Every grid carries its letters as boxes (`layout.js`):
+- `rowStart`, each box's left edge `cx`, its width `cwid`, the letter's
+  natural width `cn`, and its row `crow`;
+- `rowW`, a row's width, and the coverage map's size `mw × mh`.
+
+A monospaced grid is equal boxes (`monoCells`). The planner, the renderer
+(`cellIndexAt`), export (each traced letter at its box), the color planner
+and the text layer all read boxes, so neither layout needs code of its own.
+
+**Proportional letters** (`poster.widths: 'prop'`, text only):
+- **Widths.** `glyphSet(set, aspect, true)` (key "1p") gives each letter its
+  own width: its strokes plus a side bearing each side, at least a narrowest
+  width, centered. Letters drawn wide to fill a monospaced cell (slab-serif
+  I, l, i, 1; f and r with feet) are swapped for narrow ones, and M, W and w
+  spread wider (`PROP_SETS`).
+- **Rows.** `fillProp` fills rows at natural widths, at any character or
+  (with wrap) at spaces. `propCells` spreads each row's leftover width
+  equally over its boxes, so every row runs edge to edge.
+- **Wider boxes.** A letter in a box wider than itself covers a smaller share
+  of it (`share = cn / cwid`). Its reach and its achieved coverage are scaled
+  by that share, and its radius comes from its coverage of its own natural
+  width. It sits centered, with paper either side.
+- **Sizing.** Fit once and Cut search the letter size with the real fill.
+
 ## Fitted characters
 
 `core/choose.js` (`text.source: 'choose'`). Every letter is drawn at one

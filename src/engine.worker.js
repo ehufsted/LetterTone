@@ -19,7 +19,8 @@ import { makeJobs, traceChunk, posterPDF, posterSVG, testStripPDF, backgroundOf 
 import { linearToHex } from './core/color.js';
 import { browserDeflate } from './core/pdf.js';
 import { encodeSRGB } from './core/tone.js';
-import { charsOf } from './core/skeletons.js';
+import { charsOf, glyphSet } from './core/skeletons.js';
+import { monoCells } from './core/layout.js';
 import { makePlan, MAP_X, MAP_Y, glyphInfo } from './core/plan.js';
 
 const pipe = new Pipeline();
@@ -49,7 +50,7 @@ function summarize(r) {
   let ink = 0;
   for (const a of plan.achieved) ink += a;
   return {
-    g: { W: g.W, H: g.H, bleed: g.bleed, cw: g.cw, ch: g.ch, cols: g.cols, rows: g.rows, gx: g.gx, gy: g.gy, unit: g.unit, area: g.area },
+    g: { W: g.W, H: g.H, bleed: g.bleed, cw: g.cw, ch: g.ch, cols: g.cols, rows: g.rows, gx: g.gx, gy: g.gy, unit: g.unit, area: g.area, n: g.n, prop: g.prop, rowW: g.rowW },
     info, range: plan.range, nDark: plan.nDark, nLight: plan.nLight, reach,
     meanInk: ink / plan.achieved.length, lim: plan.lim, color,
     target: { w, h, data: px },
@@ -138,19 +139,19 @@ async function doExport(msg) {
   }
   if (ex.cancelled) return;
   exports.delete(msg.id);
-  post({ type: 'file', id: msg.id, bytes, mime, ext, seconds: (performance.now() - t0) / 1000, curves, cells: r.g.cols * r.g.rows }, [bytes.buffer]);
+  post({ type: 'file', id: msg.id, bytes, mime, ext, seconds: (performance.now() - t0) / 1000, curves, cells: r.g.n }, [bytes.buffer]);
 }
 
 /** Every character in rows at five weights, from thinnest to thickest. */
 function specimen(msg) {
   const r = pipe.run(msg.settings);
-  const set = r.s.letters.set || 1;
+  const set = glyphSet(r.s.letters.set || 1, r.g.aspect);
   const chars = charsOf(set);
   const steps = 5, perRow = 24;
   const lines = Math.ceil(chars.length / perRow);
   const cols = perRow, rows = lines * steps + (steps - 1);
-  const g = { ...r.g, cols, rows, gx: 0, gy: 0, W: cols * r.g.cw, H: rows * r.g.ch, bleed: 0 };
-  const cells = [], C = new Float32Array(cols * MAP_X * rows * MAP_Y);
+  const g = monoCells({ ...r.g, cols, rows, gx: 0, gy: 0, W: cols * r.g.cw, H: rows * r.g.ch, bleed: 0 });
+  const cells = [], C = new Float32Array(cols * g.mapX * rows * g.mapY);
   const lim = r.plan.lim;
   const infos = new Map();
   const infoOf = (ch) => { if (!infos.has(ch)) infos.set(ch, glyphInfo(ch, set, lim)); return infos.get(ch); };
@@ -164,7 +165,7 @@ function specimen(msg) {
       const info = infoOf(ch);
       const f = block / (steps - 1);
       const v = line < lines ? info.cMin + f * (info.cMax - info.cMin) : 0;
-      for (let y = 0; y < MAP_Y; y++) for (let x = 0; x < MAP_X; x++) C[(row * MAP_Y + y) * cols * MAP_X + c * MAP_X + x] = v;
+      for (let y = 0; y < g.mapY; y++) for (let x = 0; x < g.mapX; x++) C[(row * g.mapY + y) * cols * g.mapX + c * g.mapX + x] = v;
     }
   }
   const s = { ...r.s, image: { ...r.s.image, compress: false }, text: { ...r.s.text, spaces: 'blank' }, letters: { ...r.s.letters, vary: 'letter' } };

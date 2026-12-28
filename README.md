@@ -59,7 +59,13 @@ the current mode are hidden.
    - Accents are dropped and curly quotes made plain. Anything else the
      letters do not include is listed, and you can skip or replace it.
 3. **Poster.** A and US paper sizes or custom, orientation, margins, and the
-   letter size (a cell's width; its height is 1.5 times that). *Match the
+   letter size (a cell's width). *Letter widths*: *Monospaced* (every letter
+   one cell) or *Proportional* (I narrow, M wide, as in normal type), with
+   each row's spare width spread between its letters so rows run edge to
+   edge. Fitted characters are always monospaced. *Letter shape* sets the cell's height to its
+   width, from 1 : 1 (wide letters) through the usual 1 : 1.5 to 1 : 2.5
+   (condensed letters, more to a row); letters stretch with the cell and
+   their strokes stay round. *Match the
    image's shape* makes a custom size with the image's proportions, as wide as
    the paper was, so nothing is cropped.
 4. **Letters.**

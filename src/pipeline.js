@@ -3,8 +3,8 @@
 // both call it. Each stage is cached on the settings it reads, so moving a
 // letter slider does not resample the image.
 
-import { charsOf } from './core/skeletons.js';
-import { grid, fitCellWidth, normalizeText, fillCells, wrapFits } from './core/layout.js';
+import { charsOf, glyphSet, glyphWidth } from './core/skeletons.js';
+import { grid, fitCellWidth, normalizeText, fillCells, wrapFits, fillProp, propCells } from './core/layout.js';
 import { planCrop, coverageMap, colorMaps, autoLevels } from './core/tone.js';
 import { makePlan, MAP_X, MAP_Y } from './core/plan.js';
 import { makeColorPlan } from './core/color.js';
@@ -26,9 +26,9 @@ export class Pipeline {
   autoLevels(settingsIn) {
     const r = this.run(settingsIn);
     const { g, s } = r;
-    const sigma = (s.image.smoothing || 0) / (g.cw / MAP_X);
+    const sigma = (s.image.smoothing || 0) / (g.cw / g.mapX);
     // the crop with NO tone settings: coverage is 1 - luminance
-    const C = coverageMap(this.luma, r.info.crop, g.cols * MAP_X, g.rows * MAP_Y, {}, sigma);
+    const C = coverageMap(this.luma, r.info.crop, g.mw, g.mh, {}, sigma);
     return autoLevels(C.map((c) => 1 - c));
   }
 
@@ -38,15 +38,30 @@ export class Pipeline {
     return autoWeight(r.g, this.cache.map, r.s);
   }
 
-  /** Whether the text fits once in grid g (breaking at spaces wastes row ends). */
-  fitsOnce(text, n0, s, g) {
+  /** Proportional letters' natural widths (mm) for grid g. */
+  widthsFor(g, s) {
+    const gs = glyphSet(s.letters.set || 1, g.aspect, true);
+    const memo = new Map();
+    return (ch) => { let w = memo.get(ch); if (w === undefined) { w = glyphWidth(ch, gs) * g.unit; memo.set(ch, w); } return w; };
+  }
+
+  /** Whether the text fits once in grid g (breaking at spaces wastes row ends; proportional rows hold what their widths allow). */
+  fitsOnce(text, n0, s, g, prop = false) {
+    if (prop) return fillProp(text, g.area.w, g.rows, this.widthsFor(g, s), 'once', s.text.spaces, !!s.text.wrap).fits;
     if (s.text.wrap && s.text.spaces !== 'remove') return wrapFits(text, g.cols, g.rows);
     return n0 <= g.cols * g.rows;
   }
 
   /** The largest letter size (0.01 mm steps) at which the text fits once. */
-  fitOnceWidth(text, n0, s, area) {
-    let cw = fitCellWidth(n0, area);
+  fitOnceWidth(text, n0, s, area, prop = false) {
+    let cw = fitCellWidth(n0, area, s.poster.aspect);
+    if (prop) {
+      // proportional rows: search between the monospaced size and twice it
+      let lo = 0.3, hi = Math.min(cw * 2.5, area.w);
+      if (this.fitsOnce(text, n0, s, grid(s.poster, s.print, hi), true)) return Math.floor(hi * 100) / 100;
+      for (let it = 0; it < 40; it++) { const mid = (lo + hi) / 2; if (this.fitsOnce(text, n0, s, grid(s.poster, s.print, mid), true)) lo = mid; else hi = mid; }
+      return Math.floor(lo * 100) / 100;
+    }
     if (!(s.text.wrap && s.text.spaces !== 'remove')) return cw;
     // shrink until the wrapped text fits
     let g = grid(s.poster, s.print, cw);
@@ -67,6 +82,8 @@ export class Pipeline {
 
     // fitted characters ignore the text: the plan chooses each cell's character
     const choose = s.text.source === 'choose';
+    // proportional letters (text only: fitted characters stay monospaced)
+    const prop = s.poster.widths === 'prop' && !choose;
 
     // the grid; "fit once" sizes the letters to the text
     let g = grid(s.poster, s.print);
@@ -74,21 +91,31 @@ export class Pipeline {
     if (choose) {
       // the letter size is the user's
     } else if (s.text.fill === 'once' && n0) {
-      g = grid(s.poster, s.print, this.fitOnceWidth(norm.text, n0, s, g.area));
-    } else if (s.text.fill === 'cut' && n0 && !this.fitsOnce(norm.text, n0, s, g)) {
-      fitCell = this.fitOnceWidth(norm.text, n0, s, g.area);
+      g = grid(s.poster, s.print, this.fitOnceWidth(norm.text, n0, s, g.area, prop));
+    } else if (s.text.fill === 'cut' && n0 && !this.fitsOnce(norm.text, n0, s, g, prop)) {
+      fitCell = this.fitOnceWidth(norm.text, n0, s, g.area, prop);
     }
-    const n = g.cols * g.rows;
-    let { chars, used, total } = choose ? { chars: null, used: 0, total: 0 } : fillCells(norm.text, n, s.text.fill, s.text.spaces, g.cols, !!s.text.wrap, s.text.align);
+    let chars = null, used = 0, total = 0;
+    if (prop) {
+      // rows of letters at their own widths, each spread to the edge
+      const widthOf = this.widthsFor(g, s);
+      const f = fillProp(norm.text, g.area.w, g.rows, widthOf, s.text.fill, s.text.spaces, !!s.text.wrap);
+      propCells(g, f.rows.map((row) => row.map(widthOf)));
+      chars = f.rows.flat(); used = f.used; total = f.total;
+    } else if (!choose) {
+      ({ chars, used, total } = fillCells(norm.text, g.n, s.text.fill, s.text.spaces, g.cols, !!s.text.wrap, s.text.align));
+    }
+    const n = g.n;
 
     // the wanted coverage map
-    const mw = g.cols * MAP_X, mh = g.rows * MAP_Y;
-    const crop = planCrop(this.luma.w, this.luma.h, (g.cols * g.cw) / (g.rows * g.ch), s.image.crop);
-    const mapKey = JSON.stringify([this.lumaId, s.image, g.cols, g.rows, g.cw]);
+    const mw = g.mw, mh = g.mh;
+    const crop = planCrop(this.luma.w, this.luma.h, g.rowW / (g.rows * g.ch), s.image.crop);
+    // everything the map depends on: the image, its crop, and the map's size
+    const mapKey = JSON.stringify([this.lumaId, s.image, crop, g.mw, g.mh]);
     this.timing = {};
     let t = performance.now();
     if (this.cache.mapKey !== mapKey) {
-      const sigma = (s.image.smoothing || 0) / (g.cw / MAP_X);
+      const sigma = (s.image.smoothing || 0) / (g.cw / g.mapX);
       this.cache.map = coverageMap(this.luma, crop, mw, mh, s.image, sigma);
       this.cache.mapKey = mapKey;
       this.cache.planKey = null;
@@ -96,19 +123,21 @@ export class Pipeline {
     }
     const colorMode = s.color.mode !== 'black';
     if (colorMode && this.cache.rgbKey !== mapKey) {
-      const sigma = (s.image.smoothing || 0) / (g.cw / MAP_X);
+      const sigma = (s.image.smoothing || 0) / (g.cw / g.mapX);
       this.cache.rgb = colorMaps(this.luma, crop, mw, mh, s.image, sigma);
       this.cache.rgbKey = mapKey;
       this.timing.colorMaps = performance.now() - t; t = performance.now();
     }
-    const planKey = JSON.stringify([mapKey, s.text, s.letters, s.print.spread, colorMode ? s.color : null]);
+    // ...and the plan also on the whole poster setting (letter widths and shape
+    // change the characters, the boxes and the glyphs without changing the map's size)
+    const planKey = JSON.stringify([mapKey, s.poster, s.print.bleed, s.text, s.letters, s.print.spread, colorMode ? s.color : null]);
     if (this.cache.planKey !== planKey) {
       this.cache.plan = colorMode ? makeColorPlan(g, chars, this.cache.rgb, s)
         : choose ? makeChooserPlan(g, this.cache.map, s) : makePlan(g, chars, this.cache.map, s);
       this.cache.planKey = planKey;
       this.timing.plan = performance.now() - t;
     }
-    const pxPerCell = Math.min(crop.w / g.cols, crop.h / g.rows);
+    const pxPerCell = Math.min(crop.w * g.cw / g.rowW, crop.h / g.rows);   // per letter width
     if (choose) chars = this.cache.plan.chars;
     return {
       s, g, chars, plan: this.cache.plan,

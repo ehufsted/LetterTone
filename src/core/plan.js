@@ -22,6 +22,9 @@
 // ink spread. Units are skeleton units (half the cell width) unless named mm.
 
 import { geometry, coverageTable, legibilityLimit } from './glyphs.js';
+import { RowDiffuser, shares } from './diffuse.js';
+import { glyphSet } from './skeletons.js';
+import { boxMean, boxSpan, cellIndexAt } from './layout.js';
 
 /** Samples of the coverage map per cell, across and down. */
 export const MAP_X = 6, MAP_Y = 9;
@@ -88,15 +91,15 @@ function quantile(vals, weights, q) {
 /**
  * @param g        grid (layout.grid)
  * @param chars    the character of each cell (layout.fillCells), ' ' = space
- * @param C        wanted coverage map, (cols * MAP_X) x (rows * MAP_Y)
+ * @param C        wanted coverage map, (cols * g.mapX) x (rows * g.mapY)
  * @param settings {letters, text, image, print}
  */
 export function makePlan(g, chars, C, settings) {
   const { letters, text = {}, image = {}, print = {} } = settings;
-  const set = letters.set || 1;
+  const set = glyphSet(letters.set || 1, g.aspect, g.prop);
   const lim = strokeLimits(g, letters, print);
-  const n = g.cols * g.rows;
-  const mw = g.cols * MAP_X, mh = g.rows * MAP_Y;
+  const n = g.n;
+  const mw = g.mw, mh = g.mh;
 
   // distinct characters; a blank space is the empty glyph
   const blankSpace = text.spaces === 'blank';
@@ -126,45 +129,32 @@ export function makePlan(g, chars, C, settings) {
   const compress = image.compress !== false;
   const Cw = compress ? C.map((c) => lo + c * (hi - lo)) : C;
 
-  // cell means of the wanted map
+  // box means of the wanted map
   const target = new Float32Array(n), original = new Float32Array(n);
-  for (let r = 0; r < g.rows; r++) {
-    for (let c = 0; c < g.cols; c++) {
-      let s = 0, s0 = 0;
-      for (let y = 0; y < MAP_Y; y++) {
-        const b = (r * MAP_Y + y) * mw + c * MAP_X;
-        for (let x = 0; x < MAP_X; x++) { s += Cw[b + x]; s0 += C[b + x]; }
-      }
-      target[r * g.cols + c] = s / (MAP_X * MAP_Y);
-      original[r * g.cols + c] = s0 / (MAP_X * MAP_Y);
-    }
-  }
+  for (let i = 0; i < n; i++) { target[i] = boxMean(g, Cw, i); original[i] = boxMean(g, C, i); }
+  // a letter in a box wider than itself covers a smaller share of its box
+  const share = Float32Array.from({ length: n }, (_, i) => g.cn[i] / g.cwid[i]);
 
   // serpentine error diffusion over the cells (letters.diffuse: false
   // leaves every cell at its own clamped tone)
   const diffuse = letters.diffuse !== false;
   const achieved = new Float32Array(n);
-  const err = new Float32Array(n);
+  const dif = new RowDiffuser(mw, 1, ERR_CAP, shares(g.aspect));
+  const inc = new Float32Array(1), out = new Float32Array(1);
   for (let r = 0; r < g.rows; r++) {
     const ltr = r % 2 === 0;
-    for (let q = 0; q < g.cols; q++) {
-      const c = ltr ? q : g.cols - 1 - q;
-      const i = r * g.cols + c;
+    dif.startRow(ltr);
+    const s0 = g.rowStart[r], s1 = g.rowStart[r + 1];
+    for (let q = 0; q < s1 - s0; q++) {
+      const i = ltr ? s0 + q : s1 - 1 - q;
       const gl = glyphs[cellGlyph[i]];
-      const want = target[i] + err[i];
-      const a = Math.min(gl.cMax, Math.max(gl.cMin, want));
+      const [x0, x1] = boxSpan(g, i);
+      const want = target[i] + (diffuse ? dif.take(x0, x1, inc)[0] : 0);
+      const a = Math.min(gl.cMax * share[i], Math.max(gl.cMin * share[i], want));
       achieved[i] = a;
-      const e = Math.max(-ERR_CAP, Math.min(ERR_CAP, want - a));
-      if (!e || !diffuse) continue;
-      const dx = ltr ? 1 : -1;
-      const fwd = c + dx;
-      if (fwd >= 0 && fwd < g.cols) err[i + dx] += e * 7 / 16;
-      if (r + 1 < g.rows) {
-        const below = i + g.cols;
-        if (c - dx >= 0 && c - dx < g.cols) err[below - dx] += e * 3 / 16;
-        err[below] += e * 5 / 16;
-        if (fwd >= 0 && fwd < g.cols) err[below + dx] += e * 1 / 16;
-      }
+      if (!diffuse) continue;
+      out[0] = want - a;
+      dif.give(x0, x1, out);
     }
   }
 
@@ -174,21 +164,21 @@ export function makePlan(g, chars, C, settings) {
   for (let i = 0; i < n; i++) offsets[i + 1] = offsets[i] + (geo[cellGlyph[i]] ? geo[cellGlyph[i]].verts.length / 2 : 0);
   const Rv = new Float32Array(offsets[n]);
   const within = letters.vary === 'within';   // per letter unless asked
-  const pitchX = g.cw / MAP_X, pitchY = g.ch / MAP_Y;
+  const pitchX = g.rowW / g.mw, pitchY = g.ch / g.mapY;
   for (let i = 0; i < n; i++) {
     const gl = glyphs[cellGlyph[i]], ge = geo[cellGlyph[i]];
     if (!ge) continue;
-    const a = achieved[i];
+    const a = achieved[i] / share[i];   // the letter's coverage of its own natural box
     const R0 = Math.min(gl.rMax, Math.max(gl.rMin, gl.table.radius(a)));
     const o = offsets[i], nv = ge.verts.length / 2;
     if (!within || gl.rMax - gl.rMin < 1e-6) { Rv.fill(R0, o, o + nv); continue; }
     const da = 0.01;
     const slope = (gl.table.radius(Math.min(gl.cMax, a + da)) - gl.table.radius(Math.max(gl.cMin, a - da))) /
       Math.max(1e-6, Math.min(gl.cMax, a + da) - Math.max(gl.cMin, a - da));
-    const c = i % g.cols, r = (i / g.cols) | 0;
+    const r = g.crow[i], left = g.cx[i] + (g.cwid[i] - g.cn[i]) / 2;
     let sw = 0, sm = 0;
     for (let k = 0; k < nv; k++) {
-      const mx = (c * g.cw + ge.verts[2 * k] * g.unit) / pitchX, my = (r * g.ch + ge.verts[2 * k + 1] * g.unit) / pitchY;
+      const mx = (left + ge.verts[2 * k] * g.unit) / pitchX, my = (r * g.ch + ge.verts[2 * k + 1] * g.unit) / pitchY;
       const v = bilinear(Cw, mw, mh, mx, my);
       Rv[o + k] = v; sw += ge.vertWeight[k]; sm += ge.vertWeight[k] * v;
     }
@@ -201,24 +191,26 @@ export function makePlan(g, chars, C, settings) {
   // tone warnings: 3 x 3 neighborhoods of the wanted tone (after any
   // compression) against what their characters can reach. Without
   // compression that is the image's own tone.
+  // (neighbors: the boxes beside it, and those above and below its middle)
   const warn = new Int8Array(n);
   let nDark = 0, nLight = 0;
-  for (let r = 0; r < g.rows; r++) {
-    for (let c = 0; c < g.cols; c++) {
-      let t = 0, lo3 = 0, hi3 = 0, m = 0;
-      for (let y = Math.max(0, r - 1); y <= Math.min(g.rows - 1, r + 1); y++) {
-        for (let x = Math.max(0, c - 1); x <= Math.min(g.cols - 1, c + 1); x++) {
-          const j = y * g.cols + x, gl = glyphs[cellGlyph[j]];
-          t += target[j]; lo3 += gl.cMin; hi3 += gl.cMax; m++;
-        }
+  for (let i = 0; i < n; i++) {
+    const r = g.crow[i], mid = g.cx[i] + g.cwid[i] / 2;
+    let t = 0, lo3 = 0, hi3 = 0, m = 0;
+    for (let dy = -1; dy <= 1; dy++) {
+      const j0 = dy ? cellIndexAt(g, r + dy, mid) : i;
+      if (j0 < 0) continue;
+      for (let j = j0 - 1; j <= j0 + 1; j++) {
+        if (j < g.rowStart[r + dy] || j >= g.rowStart[r + dy + 1]) continue;
+        const gl = glyphs[cellGlyph[j]];
+        t += target[j]; lo3 += gl.cMin * share[j]; hi3 += gl.cMax * share[j]; m++;
       }
-      const i = r * g.cols + c;
-      if (t / m > hi3 / m + 0.03) { warn[i] = 1; nDark++; } else if (t / m < lo3 / m - 0.03) { warn[i] = -1; nLight++; }
     }
+    if (t / m > hi3 / m + 0.03) { warn[i] = 1; nDark++; } else if (t / m < lo3 / m - 0.03) { warn[i] = -1; nLight++; }
   }
 
   return {
-    set, lim, glyphs, cellGlyph, counts, offsets, Rv, achieved, target, original, warn,
+    set, lim, glyphs, cellGlyph, counts, offsets, Rv, achieved, target, original, warn, share,
     range: { lo, hi, compress }, nDark, nLight, map: { C: Cw, w: mw, h: mh },
   };
 }

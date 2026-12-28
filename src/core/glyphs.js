@@ -16,7 +16,7 @@
 // every stroke a true variable-width brush stroke with smooth edges. The
 // preview and the export both evaluate exactly this.
 
-import { skeleton } from './skeletons.js';
+import { skeleton, parseSet, glyphWidth } from './skeletons.js';
 import { components } from './edt.js';
 
 /** Beyond this distance nothing is ever inked; the template stores DMAX there. */
@@ -166,7 +166,8 @@ export function template(ch, set, res) {
   let tp = tplCache.get(key);
   if (tp) return tp;
   const g = geometry(ch, set);
-  const W = 2 * res + 1, H = 3 * res + 1;
+  const wu = glyphWidth(ch, set);   // cell width in units (2 at the usual 2 x 3; a letter's own when proportional)
+  const W = Math.round(wu * res) + 1, H = 3 * res + 1;
   const d = new Float32Array(W * H).fill(DMAX), seg = new Uint16Array(W * H), t = new Uint8Array(W * H);
   const V = g.verts, A = g.segA, B = g.segB;
   // per segment, visit only the grid points within DMAX of it
@@ -190,7 +191,7 @@ export function template(ch, set, res) {
       }
     }
   }
-  tp = { ch, res, W, H, d, seg, t };
+  tp = { ch, res, W, H, wu, d, seg, t };
   tplCache.set(key, tp);
   return tp;
 }
@@ -222,14 +223,15 @@ function tableSamples(ch, set) {
   let s = sampleCache.get(key);
   if (s) return s;
   const g = geometry(ch, set);
-  const nx = 2 * TABLE_RES, ny = 3 * TABLE_RES, N = nx * ny;
+  const wu = glyphWidth(ch, set);
+  const nx = Math.round(wu * TABLE_RES), ny = 3 * TABLE_RES, N = nx * ny;
   const d = new Float32Array(N), cd = new Float32Array(N), hd = new Float32Array(N);
   for (let j = 0; j < ny; j++) {
     for (let i = 0; i < nx; i++) {
       const k = j * nx + i;
       const x = (i + jitter(2 * k)) / TABLE_RES, y = (j + jitter(2 * k + 1)) / TABLE_RES;
       d[k] = g.verts.length ? nearest(g, x, y).d : DMAX;
-      cd[k] = Math.min(x, 2 - x, y, 3 - y);
+      cd[k] = Math.min(x, wu - x, y, 3 - y);
       hd[k] = g.hull ? hullDistance(g.hull, x, y) : -1;
     }
   }
@@ -322,7 +324,8 @@ function computeLimit(ch, set, rThin, gap) {
     const cellArea = 1 / (TABLE_RES * TABLE_RES);
     for (let c = 0; c < sizes.length; c++) {
       const m = maxd[c];
-      if (m < SLIVER || sizes[c] * cellArea < POCKET) continue;
+      // areas shrink with the cell's width, so the pocket size does too
+      if (m < SLIVER || sizes[c] * cellArea < POCKET * parseSet(set).sx) continue;
       if (m - gap / 2 < rLim) { rLim = m - gap / 2; why = 'space'; }
     }
   }
@@ -381,6 +384,21 @@ function skeletonPaths(g) {
       if (d < LINK && !adj[a].some(([q]) => q === b)) link(a, b, d);
     }
   }
+  // crossings that fall between vertices (stretched letters space them out):
+  // join the crossing segments' ends to each other
+  const S = g.segA.length;
+  for (let s = 0; s < S; s++) {
+    const p0 = g.segA[s], p1 = g.segB[s];
+    if (p0 === p1) continue;
+    for (let t = s + 1; t < S; t++) {
+      const q0 = g.segA[t], q1 = g.segB[t];
+      if (q0 === q1 || q0 === p0 || q0 === p1 || q1 === p0 || q1 === p1) continue;
+      if (segSegDist(V, p0, p1, q0, q1) > 0) continue;
+      for (const u of [p0, p1]) for (const v of [q0, q1]) {
+        if (!adj[u].some(([w]) => w === v)) link(u, v, Math.hypot(V[2 * v] - V[2 * u], V[2 * v + 1] - V[2 * u + 1]));
+      }
+    }
+  }
   const ends = [];
   for (let v = 0; v < nv; v++) {
     if (alongDeg[v] !== 1) continue;
@@ -416,20 +434,37 @@ function skeletonPaths(g) {
 
 function strokeOfVertex(g, k) { vertexInStroke(g, k, -1); return g._vs[k]; }
 
+/**
+ * The closest two strokes come, segment against segment: 0 where they cross.
+ * (Vertex against segment missed crossings that fall between vertices, as in
+ * a stretched X, whose strokes then counted as apart.)
+ */
 function strokeDistance(g, a, b) {
   let best = Infinity;
-  const V = g.verts;
-  for (let s = 0; s < g.segA.length; s++) {
-    if (g.segStroke[s] !== b) continue;
-    const p = g.segA[s], q = g.segB[s];
-    for (let k = 0; k < V.length / 2; k++) {
-      // vertices of stroke a against segments of stroke b
-      if (!vertexInStroke(g, k, a)) continue;
-      const r = segDist(V[2 * k], V[2 * k + 1], V[2 * p], V[2 * p + 1], V[2 * q], V[2 * q + 1]).d;
+  const V = g.verts, A = g.segA, B = g.segB;
+  for (let s = 0; s < A.length; s++) {
+    if (g.segStroke[s] !== a) continue;
+    for (let t = 0; t < A.length; t++) {
+      if (g.segStroke[t] !== b) continue;
+      const r = segSegDist(V, A[s], B[s], A[t], B[t]);
       if (r < best) best = r;
+      if (best === 0) return 0;
     }
   }
   return best;
+}
+
+/** Distance between segments p0-p1 and q0-q1 (vertex indices into V): 0 if they cross. */
+function segSegDist(V, p0, p1, q0, q1) {
+  const ax = V[2 * p0], ay = V[2 * p0 + 1], bx = V[2 * p1], by = V[2 * p1 + 1];
+  const cx = V[2 * q0], cy = V[2 * q0 + 1], dx = V[2 * q1], dy = V[2 * q1 + 1];
+  const cross = (ox, oy, px, py, qx, qy) => (px - ox) * (qy - oy) - (py - oy) * (qx - ox);
+  const d1 = cross(ax, ay, bx, by, cx, cy), d2 = cross(ax, ay, bx, by, dx, dy);
+  const d3 = cross(cx, cy, dx, dy, ax, ay), d4 = cross(cx, cy, dx, dy, bx, by);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return 0;
+  return Math.min(
+    segDist(ax, ay, cx, cy, dx, dy).d, segDist(bx, by, cx, cy, dx, dy).d,
+    segDist(cx, cy, ax, ay, bx, by).d, segDist(dx, dy, ax, ay, bx, by).d);
 }
 
 function vertexInStroke(g, k, a) {
