@@ -30,6 +30,9 @@
 import { makePlan, glyphInfo, strokeLimits, MAP_X, MAP_Y } from './plan.js';
 import { encodeSRGB } from './tone.js';
 import { chooserFor, chooseChars, uniformPlan } from './choose.js';
+import { RowDiffuser, shares } from './diffuse.js';
+import { glyphSet } from './skeletons.js';
+import { boxMean, boxSpan, cellIndexAt } from './layout.js';
 
 const CHARGE = 4;          // ΔE per unit of mean coverage, in the background search
 const ERR_CAP = 0.15;      // largest color error a cell passes on, per channel
@@ -79,32 +82,24 @@ function project(T, P, Q) {
 
 /** Mean linear RGB of each cell, n*3. */
 export function cellTargets(maps, g) {
-  const n = g.cols * g.rows, mw = g.cols * MAP_X, T = new Float32Array(3 * n);
+  const n = g.n, T = new Float32Array(3 * n);
   const ch = [maps.R, maps.G, maps.B];
-  for (let r = 0; r < g.rows; r++) {
-    for (let c = 0; c < g.cols; c++) {
-      const i = r * g.cols + c;
-      for (let k = 0; k < 3; k++) {
-        let s = 0;
-        for (let y = 0; y < MAP_Y; y++) { const b = (r * MAP_Y + y) * mw + c * MAP_X; for (let x = 0; x < MAP_X; x++) s += ch[k][b + x]; }
-        T[3 * i + k] = s / (MAP_X * MAP_Y);
-      }
-    }
-  }
+  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) T[3 * i + k] = boxMean(g, ch[k], i);
   return T;
 }
 
 /** Each cell's reachable coverage, matching makePlan's choice of glyphs. */
 function cellReach(g, chars, s) {
-  const set = s.letters.set || 1, lim = strokeLimits(g, s.letters, s.print);
+  const set = glyphSet(s.letters.set || 1, g.aspect, g.prop), lim = strokeLimits(g, s.letters, s.print);
   const blank = s.text.spaces === 'blank';
-  const n = g.cols * g.rows, cMin = new Float32Array(n), cMax = new Float32Array(n);
+  const n = g.n, cMin = new Float32Array(n), cMax = new Float32Array(n);
   const memo = new Map();
   for (let i = 0; i < n; i++) {
     const ch = chars[i] === ' ' && blank ? null : chars[i];
     if (!memo.has(ch)) memo.set(ch, glyphInfo(ch, set, lim));
     const gi = memo.get(ch);
-    cMin[i] = gi.cMin; cMax[i] = gi.cMax;
+    const share = g.cn[i] / g.cwid[i];   // a letter in a wider box covers less of it
+    cMin[i] = gi.cMin * share; cMax[i] = gi.cMax * share;
   }
   return { cMin, cMax };
 }
@@ -230,28 +225,16 @@ function extremes(T, idx) {
 
 // ---------- the plan ----------
 
-/** Floyd-Steinberg spread of a color error from cell i (serpentine row direction dx). */
-function spread(err, g, i, dx, e) {
-  const c = i % g.cols, r = (i / g.cols) | 0;
-  const add = (j, w) => { for (let k = 0; k < 3; k++) err[3 * j + k] += e[k] * w; };
-  if (c + dx >= 0 && c + dx < g.cols) add(i + dx, 7 / 16);
-  if (r + 1 < g.rows) {
-    if (c - dx >= 0 && c - dx < g.cols) add(i + g.cols - dx, 3 / 16);
-    add(i + g.cols, 5 / 16);
-    if (c + dx >= 0 && c + dx < g.cols) add(i + g.cols + dx, 1 / 16);
-  }
-}
-
 /**
  * A plan for a color mode: makePlan's plan plus plan.color =
  * {mode, paper, inks (n*3, per cell), palette (palette modes), dE}.
- * @param maps  the wanted color map {R, G, B}, (cols*MAP_X) x (rows*MAP_Y)
+ * @param maps  the wanted color map {R, G, B}, (cols*g.mapX) x (rows*g.mapY)
  * @param chars the cell characters, or null to fit characters (choose.js):
  *              they are then picked for the coverage map built here
  */
 export function makeColorPlan(g, chars, maps, s) {
   const col = s.color;
-  const n = g.cols * g.rows, mw = g.cols * MAP_X, mh = g.rows * MAP_Y;
+  const n = g.n, mw = g.mw, mh = g.mh;
   const T = cellTargets(maps, g);
   // fitted characters (chars null): every cell can reach what the whole set reaches
   const ch = chars ? null : chooserFor(g, s);
@@ -290,12 +273,16 @@ export function makeColorPlan(g, chars, maps, s) {
   // per-cell ink choice for palette modes, with color error diffusion
   const cellInk = palMode ? new Int8Array(n) : null;
   if (palMode) {
-    const err = new Float32Array(3 * n);
+    const dif = new RowDiffuser(mw, 3, ERR_CAP, shares(g.aspect)), inc = new Float32Array(3);
     for (let r = 0; r < g.rows; r++) {
       const ltr = r % 2 === 0;
-      for (let q = 0; q < g.cols; q++) {
-        const c = ltr ? q : g.cols - 1 - q, i = r * g.cols + c;
-        const t = [0, 1, 2].map((k) => T[3 * i + k] + err[3 * i + k]);
+      dif.startRow(ltr);
+      const s0 = g.rowStart[r], s1 = g.rowStart[r + 1];
+      for (let q = 0; q < s1 - s0; q++) {
+        const i = ltr ? s0 + q : s1 - 1 - q;
+        const [x0, x1] = boxSpan(g, i);
+        if (diffuse) dif.take(x0, x1, inc); else inc.fill(0);
+        const t = [0, 1, 2].map((k) => T[3 * i + k] + inc[k]);
         const lo = reach.cMin[i], hi = reach.cMax[i];
         let bk = 0, ba = 0, be = Infinity;
         if (hi > 0) {
@@ -307,19 +294,29 @@ export function makeColorPlan(g, chars, maps, s) {
         }
         cellInk[i] = bk;
         const m = hi > 0 ? mixOf(P, palette[bk], ba) : P;
-        if (diffuse) spread(err, g, i, ltr ? 1 : -1, [0, 1, 2].map((k) => Math.max(-ERR_CAP, Math.min(ERR_CAP, t[k] - m[k]))));
+        if (diffuse) dif.give(x0, x1, [0, 1, 2].map((k) => t[k] - m[k]));
       }
     }
   }
 
   // the coverage map each sample needs
   const C = new Float32Array(mw * mh);
+  // for palettes, the box each map column of each row falls in
+  const colBox = palMode ? new Int32Array(g.rows * mw) : null;
+  if (palMode) {
+    for (let r = 0; r < g.rows; r++) {
+      for (let x = 0; x < mw; x++) {
+        const i = cellIndexAt(g, r, (x + 0.5) * g.rowW / mw);
+        colBox[r * mw + x] = i < 0 ? (x < mw / 2 ? g.rowStart[r] : g.rowStart[r + 1] - 1) : i;
+      }
+    }
+  }
   for (let y = 0; y < mh; y++) {
-    const r = Math.floor(y / MAP_Y);
+    const r = Math.floor(y / g.mapY);
     for (let x = 0; x < mw; x++) {
       const k = y * mw + x, t = [maps.R[k], maps.G[k], maps.B[k]];
       if (palMode) {
-        const i = r * g.cols + Math.floor(x / MAP_X);
+        const i = colBox[r * mw + x];
         C[k] = clamp01(project(t, P, palette[cellInk[i]]));
       } else {
         C[k] = clamp01(aNeed(t, P));
@@ -340,18 +337,22 @@ export function makeColorPlan(g, chars, maps, s) {
       dE += deltaE(mixOf(P, Q, plan.achieved[i]), tOf(T, i));
     }
   } else {
-    const err = new Float32Array(3 * n);
+    const dif = new RowDiffuser(mw, 3, ERR_CAP, shares(g.aspect)), inc = new Float32Array(3);
     for (let r = 0; r < g.rows; r++) {
       const ltr = r % 2 === 0;
-      for (let q = 0; q < g.cols; q++) {
-        const c = ltr ? q : g.cols - 1 - q, i = r * g.cols + c;
-        const t = [0, 1, 2].map((k) => T[3 * i + k] + err[3 * i + k]);
+      dif.startRow(ltr);
+      const s0 = g.rowStart[r], s1 = g.rowStart[r + 1];
+      for (let q = 0; q < s1 - s0; q++) {
+        const i = ltr ? s0 + q : s1 - 1 - q;
+        const [x0, x1] = boxSpan(g, i);
+        if (diffuse) dif.take(x0, x1, inc); else inc.fill(0);
+        const t = [0, 1, 2].map((k) => T[3 * i + k] + inc[k]);
         const a = plan.achieved[i];
         const Q = a > 1e-6 ? solveInk(t, P, a) : P;
         inks.set(Q, 3 * i);
         const m = mixOf(P, Q, a);
         dE += deltaE(m, tOf(T, i));
-        if (diffuse) spread(err, g, i, ltr ? 1 : -1, [0, 1, 2].map((k) => Math.max(-ERR_CAP, Math.min(ERR_CAP, t[k] - m[k]))));
+        if (diffuse) dif.give(x0, x1, [0, 1, 2].map((k) => t[k] - m[k]));
       }
     }
   }

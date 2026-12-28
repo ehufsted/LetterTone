@@ -136,6 +136,25 @@ const SET_1 = {
   '@': 'O0.9 1.55 0.25 0.35 | M1.15 1.2 L1.15 1.95 L1.4 1.95 A1 1.5 0.65 1.1 25 -300',
 };
 
+/**
+ * Proportional text swaps these in: the letters drawn wide to fill a
+ * monospaced cell (slab serifs on I, l, i, 1; feet on f and r) go narrow,
+ * and M, W, w spread a little wider, as in proportional type.
+ */
+const PROP_1 = {
+  'I': 'M1 0.35 L1 2.65',
+  'l': 'M1 0.3 L1 2.3',
+  'i': 'M1 1.0 L1 2.3 | D1 0.3',
+  'j': 'M1.1 1.0 L1.1 2.35 A0.7 2.35 0.4 0.4 0 160 | D1.1 0.3',
+  '1': 'M0.7 0.65 L1.05 0.35 L1.05 2.65',
+  'f': 'A1.15 0.75 0.4 0.42 -60 -180 L0.75 2.3 | M0.4 1.0 L1.2 1.0',
+  'r': 'M0.45 2.3 L0.45 1.0 | M0.45 1.6 A1.15 1.6 0.7 0.6 180 290',
+  'M': 'M0.2 2.65 L0.2 0.35 L1 1.9 L1.8 0.35 L1.8 2.65',
+  'W': 'M0.2 0.35 L0.5 2.65 L1 1.1 L1.5 2.65 L1.8 0.35',
+  'w': 'M0.2 1.0 L0.5 2.3 L1 1.3 L1.5 2.3 L1.8 1.0',
+};
+const PROP_SETS = { 1: PROP_1 };
+
 /** Every skeleton set ever published, by number. Never edit one in place. */
 export const SETS = { 1: SET_1 };
 export const CURRENT_SET = 1;
@@ -185,18 +204,67 @@ export function parseGlyph(entry) {
   return strokes;
 }
 
-/** The characters a set draws (with the space). */
-export const charsOf = (set = CURRENT_SET) => Object.keys(SETS[set]);
+/**
+ * A set drawn for cells of another shape. Letters are stretched across the
+ * cell (x times 1.5 / aspect) before anything is measured, so strokes stay
+ * round and even; the usual 2 x 3 cell (aspect 1.5) is the set itself.
+ * The key travels everywhere a set number does, and caches keep the shapes
+ * apart.
+ */
+export function glyphSet(set, aspect = 1.5, prop = false) {
+  const a = Math.round((aspect || 1.5) * 1000) / 1000;
+  if (a === 1.5 && !prop) return set;
+  return `${set}${a === 1.5 ? '' : '@' + a}${prop ? 'p' : ''}`;
+}
+/**
+ * {base, sx, wu, prop}: the set number, the x stretch, the cell width in units
+ * (2 at 2 x 3; in a proportional set each letter has its own, see skeleton),
+ * and whether letters are proportional.
+ */
+export function parseSet(gs) {
+  if (typeof gs === 'number') return { base: gs, sx: 1, wu: 2, prop: false };
+  let str = String(gs);
+  const prop = str.endsWith('p');
+  if (prop) str = str.slice(0, -1);
+  const [b, a] = str.split('@');
+  const sx = a ? 1.5 / +a : 1;
+  return { base: +b, sx, wu: 2 * sx, prop };
+}
 
-/** The parsed skeleton of one character: {strokes, cap}. Cached per set. */
+/** Proportional letters: the space each side of a letter's strokes, and the narrowest letter, in units (before stretching). */
+const SIDE = 0.35, NARROWEST = 0.8, SPACE_WIDTH = 1.0;
+
+/** A character's cell width in units (see skeleton). */
+export const glyphWidth = (ch, set) => { const sk = skeleton(ch, set); return sk ? sk.wu : parseSet(set).wu; };
+
+/** The characters a set draws (with the space). */
+export const charsOf = (set = CURRENT_SET) => Object.keys(SETS[parseSet(set).base]);
+
+/**
+ * The parsed skeleton of one character: {strokes, cap, wu}. wu is its cell's
+ * width in units: the set's in a monospaced set; in a proportional one the
+ * letter's own (its strokes plus SIDE each side, at least NARROWEST), with
+ * the strokes moved to start SIDE from its left edge. Cached per set.
+ */
 const cache = new Map();
 export function skeleton(ch, set = CURRENT_SET) {
   const key = set + ':' + ch;
   let g = cache.get(key);
   if (!g) {
-    const entry = SETS[set][ch];
+    const { base, sx, prop } = parseSet(set);
+    const entry = (prop && PROP_SETS[base] && PROP_SETS[base][ch]) || SETS[base][ch];
     if (entry === undefined) return null;
-    g = { ch, strokes: parseGlyph(entry), cap: (typeof entry === 'object' && entry.cap) || MAX_R };
+    const strokes = parseGlyph(entry);
+    if (sx !== 1) for (const st of strokes) for (let i = 0; i < st.length; i += 2) st[i] *= sx;
+    let wu = 2 * sx;
+    if (parseSet(set).prop) {
+      let lo = Infinity, hi = -Infinity;
+      for (const st of strokes) for (let i = 0; i < st.length; i += 2) { lo = Math.min(lo, st[i]); hi = Math.max(hi, st[i]); }
+      wu = ch === ' ' ? SPACE_WIDTH * sx : Math.max(NARROWEST * sx, hi - lo + 2 * SIDE * sx);
+      const shift = (wu - (hi - lo)) / 2 - lo;   // centered in its own width
+      for (const st of strokes) for (let i = 0; i < st.length; i += 2) st[i] += shift;
+    }
+    g = { ch, strokes, cap: (typeof entry === 'object' && entry.cap) || MAX_R, wu };
     cache.set(key, g);
   }
   return g;

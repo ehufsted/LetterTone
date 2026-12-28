@@ -8,6 +8,9 @@ import * as core from './core.js';
 import * as color from './color.js';
 import * as choose from './choose.js';
 import * as auto from './auto.js';
+import * as diffuse from './diffuse.js';
+import * as shape from './shape.js';
+import * as prop from './prop.js';
 
 export const SECTIONS = [
   ['core.glyphs', glyphs],
@@ -16,6 +19,9 @@ export const SECTIONS = [
   ['color', color],
   ['choose', choose],
   ['auto', auto],
+  ['diffuse', diffuse],
+  ['shape', shape],
+  ['prop', prop],
 ];
 
 /** Headless: run every section (or those named). */

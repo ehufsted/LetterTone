@@ -47,7 +47,7 @@ export function cellField(tp, ge, Rv, o, margin, shrink) {
       const k = j * W + i;
       const d = tp.d[k];
       const u = i / res;
-      const e = Math.min(u, 2 - u, ev) - margin;
+      const e = Math.min(u, tp.wu - u, ev) - margin;
       if (d >= 0.999) { f[(j + 1) * PW + i + 1] = Math.min(-0.001, e); continue; }
       const s = tp.seg[k];
       const ra = Rv[o + A[s]], rb = Rv[o + B[s]];

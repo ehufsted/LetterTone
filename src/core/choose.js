@@ -19,8 +19,9 @@
 // cell: the only way to get pure paper.
 
 import { coverageTable, legibilityLimit, patternAt } from './glyphs.js';
-import { charsOf, DEFAULT_CHARSET } from './skeletons.js';
+import { charsOf, DEFAULT_CHARSET, glyphSet } from './skeletons.js';
 import { makePlan, strokeLimits, MAP_X, MAP_Y } from './plan.js';
+import { RowDiffuser, shares } from './diffuse.js';
 
 export { DEFAULT_CHARSET };
 const ERR_CAP = 0.1;
@@ -28,7 +29,6 @@ const ERR_CAP = 0.1;
  *  (about a 5% tone difference, squared): enough to swap among near-equal
  *  characters, too little to pick a clearly wrong one. */
 const REPEAT = 0.0025;
-const NP = MAP_X * MAP_Y;
 
 /** The uniform radius, units (effective, like strokeLimits): never under the thinnest. */
 export function uniformRadius(g, letters, print = {}) {
@@ -41,18 +41,18 @@ export function uniformRadius(g, letters, print = {}) {
  * @returns {{list: [{ch, cov, pat}], excluded: string[], unsupported: string[], lo, hi}}
  *   ch null for the blank space; lo..hi the coverage range they span
  */
-export function candidates(charset, set, R, lim, { patterns = true } = {}) {
+export function candidates(charset, set, R, lim, { patterns = true, nx = MAP_X, ny = MAP_Y } = {}) {
   const supported = new Set(charsOf(set));
   const list = [], excluded = [], unsupported = [];
   const seen = new Set();
   for (const ch of String(charset || '')) {
     if (seen.has(ch)) continue;
     seen.add(ch);
-    if (ch === ' ') { list.push({ ch: null, cov: 0, pat: new Float32Array(NP) }); continue; }
+    if (ch === ' ') { list.push({ ch: null, cov: 0, pat: new Float32Array(nx * ny) }); continue; }
     if (!supported.has(ch)) { unsupported.push(ch); continue; }
     const { rLim } = legibilityLimit(ch, set, lim.rThin, lim.gap);
     if (R > Math.max(lim.rThin, lim.k * rLim) + 1e-9) { excluded.push(ch); continue; }
-    list.push({ ch, cov: coverageTable(ch, set, lim.margin).cov(R), pat: patterns ? patternAt(ch, set, R, lim.margin, MAP_X, MAP_Y) : null });
+    list.push({ ch, cov: coverageTable(ch, set, lim.margin).cov(R), pat: patterns ? patternAt(ch, set, R, lim.margin, nx, ny) : null });
   }
   let lo = Infinity, hi = -Infinity;
   for (const c of list) { lo = Math.min(lo, c.cov); hi = Math.max(hi, c.cov); }
@@ -62,27 +62,30 @@ export function candidates(charset, set, R, lim, { patterns = true } = {}) {
 
 /**
  * Pick a character for every cell.
- * @param C      wanted coverage map, (cols*MAP_X) x (rows*MAP_Y)
+ * @param C      wanted coverage map, (cols*g.mapX) x (rows*g.mapY)
  * @param shape  0..1, the weight of shape against tone
  * @returns {Array<string|null>} null = blank
  */
 export function chooseChars(g, C, cands, { shape = 0.5, diffuse = true, variety = 0 } = {}) {
-  const n = g.cols * g.rows, mw = g.cols * MAP_X;
+  const n = g.cols * g.rows, mw = g.cols * g.mapX;
   const out = new Array(n);
-  const err = new Float32Array(n);
+  const dif = new RowDiffuser(mw, 1, ERR_CAP, shares(g.aspect)), inc = new Float32Array(1), left = new Float32Array(1);
   const list = cands.list;
+  const NP = g.mapX * g.mapY;
   const t = new Float32Array(NP);
   for (let r = 0; r < g.rows; r++) {
     const ltr = r % 2 === 0;
+    dif.startRow(ltr);
     for (let q = 0; q < g.cols; q++) {
       const c = ltr ? q : g.cols - 1 - q, i = r * g.cols + c;
+      const x0 = c * g.mapX, x1 = x0 + g.mapX;
       let mean = 0;
-      for (let y = 0; y < MAP_Y; y++) {
-        const b = (r * MAP_Y + y) * mw + c * MAP_X;
-        for (let x = 0; x < MAP_X; x++) { const v = C[b + x]; t[y * MAP_X + x] = v; mean += v; }
+      for (let y = 0; y < g.mapY; y++) {
+        const b = (r * g.mapY + y) * mw + c * g.mapX;
+        for (let x = 0; x < g.mapX; x++) { const v = C[b + x]; t[y * g.mapX + x] = v; mean += v; }
       }
       mean /= NP;
-      const e = err[i], want = mean + e;
+      const e = diffuse ? dif.take(x0, x1, inc)[0] : 0, want = mean + e;
       // variety: a charge for repeating the character beside or above
       const dx0 = ltr ? 1 : -1;
       const beside = c - dx0 >= 0 && c - dx0 < g.cols ? out[i - dx0] : undefined;
@@ -107,14 +110,8 @@ export function chooseChars(g, C, cands, { shape = 0.5, diffuse = true, variety 
       }
       out[i] = list.length ? list[bk].ch : null;
       if (!diffuse || !list.length) continue;
-      const left = Math.max(-ERR_CAP, Math.min(ERR_CAP, want - list[bk].cov));
-      const dx = ltr ? 1 : -1;
-      if (c + dx >= 0 && c + dx < g.cols) err[i + dx] += left * 7 / 16;
-      if (r + 1 < g.rows) {
-        if (c - dx >= 0 && c - dx < g.cols) err[i + g.cols - dx] += left * 3 / 16;
-        err[i + g.cols] += left * 5 / 16;
-        if (c + dx >= 0 && c + dx < g.cols) err[i + g.cols + dx] += left * 1 / 16;
-      }
+      left[0] = want - list[bk].cov;
+      dif.give(x0, x1, left);
     }
   }
   return out;
@@ -136,23 +133,23 @@ const EXCLUDE = 0.2;
  * @returns {{weight, lo, hi, excluded, loss}}
  */
 export function autoWeight(g, C, s) {
-  const n = g.cols * g.rows, mw = g.cols * MAP_X;
+  const n = g.cols * g.rows, mw = g.cols * g.mapX;
   const t = new Float32Array(n);
   for (let r = 0; r < g.rows; r++) {
     for (let c = 0; c < g.cols; c++) {
       let sum = 0;
-      for (let y = 0; y < MAP_Y; y++) { const b = (r * MAP_Y + y) * mw + c * MAP_X; for (let x = 0; x < MAP_X; x++) sum += C[b + x]; }
-      t[r * g.cols + c] = sum / (MAP_X * MAP_Y);
+      for (let y = 0; y < g.mapY; y++) { const b = (r * g.mapY + y) * mw + c * g.mapX; for (let x = 0; x < g.mapX; x++) sum += C[b + x]; }
+      t[r * g.cols + c] = sum / (g.mapX * g.mapY);
     }
   }
   const lim = strokeLimits(g, s.letters, s.print);
-  const set = s.letters.set || 1, charset = s.text.charset ?? DEFAULT_CHARSET;
+  const set = glyphSet(s.letters.set || 1, g.aspect), charset = s.text.charset ?? DEFAULT_CHARSET;
   const w0 = Math.max(0.05, Math.ceil((s.letters.thinnest ?? 0.1) * 20) / 20);
   const wMax = Math.min(4, g.cw * 0.6);
   let best = null;
   for (let w = w0; w <= wMax + 1e-9; w = Math.round((w + 0.05) * 100) / 100) {
     const R = uniformRadius(g, { ...s.letters, weight: w }, s.print);
-    const cand = candidates(charset, set, R, lim, { patterns: false });
+    const cand = candidates(charset, set, R, lim, { patterns: false, nx: g.mapX, ny: g.mapY });
     const drawn = cand.list.filter((x) => x.ch !== null).length;
     // heavier only leaves out more; and never trade away over half the set
     if (!drawn || cand.excluded.length > drawn) break;
@@ -169,7 +166,7 @@ export function autoWeight(g, C, s) {
 export function chooserFor(g, s) {
   const lim = strokeLimits(g, s.letters, s.print);
   const R = uniformRadius(g, s.letters, s.print);
-  const cands = candidates(s.text.charset ?? DEFAULT_CHARSET, s.letters.set || 1, R, lim);
+  const cands = candidates(s.text.charset ?? DEFAULT_CHARSET, glyphSet(s.letters.set || 1, g.aspect), R, lim, { nx: g.mapX, ny: g.mapY });
   return { R, cands, shape: s.text.shape ?? 0.5, diffuse: s.letters.diffuse !== false, variety: s.text.variety ?? 0 };
 }
 

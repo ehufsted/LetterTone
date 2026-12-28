@@ -5,7 +5,7 @@
 
 import { withDefaults, serialize, parse } from './core/project.js';
 import { DEFAULT_CHARSET } from './core/skeletons.js';
-import { PAPER_NAMES, CELL_ASPECT } from './core/layout.js';
+import { PAPER_NAMES } from './core/layout.js';
 import { linearRGB, planCrop } from './core/tone.js';
 import { GAP_LADDER } from './core/export.js';
 import { SAMPLE_IMAGE, SAMPLE_TEXT } from './app/sample.js';
@@ -189,7 +189,7 @@ function draw() {
   }
   const cmp = $('compare').value;
   if (state.targetCanvas && cmp !== 'off') {
-    const gw = g.cols * g.cw, gh = g.rows * g.ch;
+    const gw = g.rowW, gh = g.rows * g.ch;
     if (cmp === 'side') {
       const [qx, qy] = toScreen(g.W + SIDE_GAP, 0);
       ctx.save(); ctx.shadowColor = '#0009'; ctx.shadowBlur = 18; ctx.fillStyle = '#fff'; ctx.fillRect(qx, qy, g.W * z, g.H * z); ctx.restore();
@@ -218,7 +218,7 @@ function draw() {
 
 function cropAspect() {
   const g = state.sum && state.sum.g;
-  return g ? (g.cols * g.cw) / (g.rows * g.ch) : 594 / 841;
+  return g ? g.rowW / (g.rows * g.ch) : 594 / 841;
 }
 
 let cropLayout = null;
@@ -583,6 +583,8 @@ const bindings = [
   bindSeg('orientSeg', 'orient', 'poster.orientation'),
   bindNumber('margin', 'poster.margin', { min: 0, max: 200 }),
   bindNumber('cellW', 'poster.cellW', { min: 1, max: 40 }),
+  bindSeg('widthsSeg', 'widths', 'poster.widths'),
+  bindRange('aspect', 'poster.aspect', { scale: 100, fmt: (v) => `1 : ${(v / 100).toFixed(2)}${v === 150 ? ' (usual)' : ''}` }),
   bindSeg('varySeg', 'vary', 'letters.vary'),
   bindNumber('thinnest', 'letters.thinnest', { min: 0.03, max: 2 }),
   bindNumber('thickest', 'letters.thickest', { min: 0.1, max: 20 }),
@@ -693,7 +695,9 @@ function updateVisibility() {
   const s = state.settings;
   const choose = s.text.source === 'choose';
   $('chooseGroup').hidden = !choose;
-  $('alignRow').hidden = !s.text.wrap || s.text.spaces === 'remove';
+  // proportional rows always run edge to edge, so alignment does not apply
+  $('alignRow').hidden = !s.text.wrap || s.text.spaces === 'remove' || s.poster.widths === 'prop';
+  $('widthsRow').hidden = choose;   // fitted characters are always monospaced
   $('textGroup').hidden = choose;
   $('weightRow').hidden = !choose;
   $('varyRow').hidden = choose;
@@ -855,7 +859,7 @@ function updateNotes() {
   if (!m) return;
   const { g, info } = m;
   const s = state.settings;
-  $('statGrid').textContent = `${g.cols} × ${g.rows} = ${(g.cols * g.rows).toLocaleString()} letters`;
+  $('statGrid').textContent = g.prop ? `${g.rows} rows, ${g.n.toLocaleString()} letters` : `${g.cols} × ${g.rows} = ${g.n.toLocaleString()} letters`;
   $('statLetter').textContent = `${g.cw.toFixed(2)} × ${g.ch.toFixed(2)} mm`;
   $('statRangeLabel').textContent = m.color ? 'color error' : 'tones';
   $('statRange').textContent = m.color ? `ΔE ${m.color.dE.toFixed(1)}` : m.range.compress ? `${pct(m.range.lo)}–${pct(m.range.hi)}` : 'as the image';
@@ -866,10 +870,10 @@ function updateNotes() {
   $('statTime').textContent = `${Math.round(m.ms)} ms`;
 
   const ptSize = Math.round(g.ch * 72 / 25.4);
-  $('cellUnit').textContent = `× ${(g.cw * CELL_ASPECT).toFixed(2)} mm`;
+  $('cellUnit').textContent = `× ${g.ch.toFixed(2)} mm`;
   const fitOnce = s.text.fill === 'once' && s.text.source !== 'choose';
   if (fitOnce) $('cellW').value = g.cw;
-  $('gridNote').textContent = `${g.cols} × ${g.rows} letters on ${g.W.toFixed(0)} × ${g.H.toFixed(0)} mm` +
+  $('gridNote').textContent = `${g.prop ? `${g.rows} rows of proportional letters (${g.n.toLocaleString()})` : `${g.cols} × ${g.rows} letters`} on ${g.W.toFixed(0)} × ${g.H.toFixed(0)} mm` +
     `${fitOnce ? ', letter size set by the text' : ''}; type about ${ptSize} pt, readable from about ${(g.ch * 0.4).toFixed(1)} m.`;
 
   // fitted characters

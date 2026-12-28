@@ -355,13 +355,25 @@
           <input type="number" id="margin" min="0" max="200" step="1" value="0">
           <span class="unit">mm</span>
         </div>
+        <div class="row" id="widthsRow">
+          <label>Letter widths</label>
+          <div class="seg" id="widthsSeg" role="group" aria-label="Letter widths">
+            <button data-widths="mono" aria-pressed="true">Monospaced</button>
+            <button data-widths="prop" aria-pressed="false">Proportional</button>
+          </div>
+        </div>
+        <div class="row">
+          <label for="aspect">Letter shape</label>
+          <input type="range" id="aspect" min="100" max="250" step="5" value="150" aria-label="Letter shape: cell height to width">
+          <span class="val" id="aspectVal">1 : 1.50</span>
+        </div>
         <div class="row">
           <label for="cellW">Letter size</label>
           <input type="number" id="cellW" min="1" max="40" step="0.1" value="3">
           <span class="unit" id="cellUnit">× 4.5 mm</span>
         </div>
         <p class="note" id="gridNote"></p>
-        <p class="note help">Each letter has a cell of 2 &times; 3 (width &times; height); the letter size is the cell&rsquo;s width. Small letters show more of the image; big ones read from further away. <i>Match the image&rsquo;s shape</i> makes a custom paper size with the image&rsquo;s proportions, so nothing is cropped.</p>
+        <p class="note help">Each letter has a cell of 2 &times; 3 (width &times; height); the letter size is the cell&rsquo;s width. <i>Proportional</i> letters take their own widths (I narrow, M wide), and each row&rsquo;s spare width is spread between its letters so rows run edge to edge; fitted characters stay monospaced. <i>Letter shape</i> sets the cell&rsquo;s height to its width: narrower letters (to the right) fit more to a row; wider ones read from further away. Small letters show more of the image; big ones read from further away. <i>Match the image&rsquo;s shape</i> makes a custom paper size with the image&rsquo;s proportions, so nothing is cropped.</p>
       </div>
     </details>
 

@@ -14,6 +14,7 @@
 import { template } from './glyphs.js';
 import { geometry } from './glyphs.js';
 import { encodeSRGB, blur } from './tone.js';
+import { cellIndexAt } from './layout.js';
 
 /** Template resolution for on-screen work, points per unit. */
 export const PREVIEW_RES = 48;
@@ -52,19 +53,22 @@ export function renderCoverage(plan, g, kit, view, opts = {}) {
 
   // f at a point in mm; -1 outside the grid or in a blank cell
   const fAt = (x, y) => {
-    const gxr = (x - g.gx) / cw, gyr = (y - g.gy) / ch;
-    const c = Math.floor(gxr), r = Math.floor(gyr);
-    if (c < 0 || r < 0 || c >= cols || r >= rows) return -1;
-    const i = r * cols + c, gi = cellGlyph[i];
+    const gyr = (y - g.gy) / ch, r = Math.floor(gyr);
+    const xr = x - g.gx;
+    const i = cellIndexAt(g, r, xr);
+    if (i < 0) return -1;
+    const gi = cellGlyph[i];
     const tp = tpl[gi];
     if (!tp) return -1;
-    const u = (gxr - c) * 2, v = (gyr - r) * 3;
-    const ii = Math.round(u * res), jj = Math.round(v * res);
+    // the letter sits centered in its box; beyond its own width is paper
+    const u = (xr - g.cx[i] - (g.cwid[i] - g.cn[i]) / 2) / unit, v = (gyr - r) * 3;
+    if (u < 0 || u > tp.wu) return -1;
+    const ii = Math.min(tp.W - 1, Math.round(u * res)), jj = Math.min(tp.H - 1, Math.round(v * res));
     const k = jj * tp.W + ii;
     const s = tp.seg[k], ge = geo[gi], o = offsets[i];
     const ra = Rv[o + ge.segA[s]], rb = Rv[o + ge.segB[s]];
     const R = ra + (rb - ra) * tp.t[k] / 255 - shrink;
-    const e = Math.min(u, 2 - u, v, 3 - v) - margin;
+    const e = Math.min(u, tp.wu - u, v, 3 - v) - margin;
     const f = R - tp.d[k];
     return f < e ? f : e;
   };
@@ -76,8 +80,8 @@ export function renderCoverage(plan, g, kit, view, opts = {}) {
       const idx = py * w + px;
       if (x < left || y < top || x > g.W || y > g.H) { out[idx] = NaN; continue; }
       if (flat) {
-        const c = Math.floor((x - g.gx) / cw), r = Math.floor((y - g.gy) / ch);
-        out[idx] = c < 0 || r < 0 || c >= cols || r >= rows ? 0 : achieved[r * cols + c];
+        const i = cellIndexAt(g, Math.floor((y - g.gy) / ch), x - g.gx);
+        out[idx] = i < 0 ? 0 : achieved[i];
         continue;
       }
       const f = fAt(x, y);
@@ -113,11 +117,8 @@ function colorize(plan, g, view, cov) {
       let q0 = 0, q1 = 0, q2 = 0;
       if (inks && c > 0) {
         const x = view.x0 + (px + 0.5) * view.mpp;
-        const cc = Math.floor((x - g.gx) / g.cw);
-        if (cc >= 0 && r >= 0 && cc < g.cols && r < g.rows) {
-          const k = 3 * (r * g.cols + cc);
-          q0 = inks[k]; q1 = inks[k + 1]; q2 = inks[k + 2];
-        }
+        const cell = cellIndexAt(g, r, x - g.gx);
+        if (cell >= 0) { const k = 3 * cell; q0 = inks[k]; q1 = inks[k + 1]; q2 = inks[k + 2]; }
       }
       out[3 * i] = (1 - c) * P[0] + c * q0; out[3 * i + 1] = (1 - c) * P[1] + c * q1; out[3 * i + 2] = (1 - c) * P[2] + c * q2;
     }
@@ -169,9 +170,9 @@ export function renderView(plan, g, kit, view, opts = {}) {
     let r = enc(rgb[3 * i]), gg = enc(rgb[3 * i + 1]), b = enc(rgb[3 * i + 2]);
     if (warn) {
       const x = view.x0 + ((i % w) + 0.5) * view.mpp, y = view.y0 + (((i / w) | 0) + 0.5) * view.mpp;
-      const cc = Math.floor((x - g.gx) / g.cw), rr = Math.floor((y - g.gy) / g.ch);
-      if (cc >= 0 && rr >= 0 && cc < g.cols && rr < g.rows) {
-        const wv = warn[rr * g.cols + cc];
+      const cell = cellIndexAt(g, Math.floor((y - g.gy) / g.ch), x - g.gx);
+      if (cell >= 0) {
+        const wv = warn[cell];
         if (wv > 0) { r = 0.55 * r + 0.45 * 230; gg = 0.55 * gg + 0.45 * 60; b = 0.55 * b + 0.45 * 50; }
         else if (wv < 0) { r = 0.55 * r + 0.45 * 40; gg = 0.55 * gg + 0.45 * 120; b = 0.55 * b + 0.45 * 240; }
       }

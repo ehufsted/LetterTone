@@ -16,8 +16,9 @@ import { template, geometry } from './glyphs.js';
 import { traceCell, exportRes, loopArea } from './trace.js';
 import { fitLoop, flattenFitted } from './fit.js';
 import { PdfDoc, PT_PER_MM, fmt, pdfString } from './pdf.js';
-import { PAPERS, CELL_ASPECT } from './layout.js';
-import { makePlan, MAP_X, MAP_Y } from './plan.js';
+import { PAPERS, CELL_ASPECT, monoCells } from './layout.js';
+import { glyphSet, glyphWidth } from './skeletons.js';
+import { makePlan } from './plan.js';
 import { APP_VERSION } from './project.js';
 import { makeChooserPlan } from './choose.js';
 import { encodeSRGB } from './tone.js';
@@ -44,7 +45,7 @@ export function traceChunk(job) {
     const tp = template(cell.ch, job.set, job.res), ge = geometry(cell.ch, job.set);
     const loops = traceCell({
       tp, ge, Rv: job.Rv, o: job.offs[q], margin: job.margin, shrink: job.shrink,
-      ox: job.gx + cell.c * job.cw, oy: job.gy + cell.r * job.ch, unit: job.unit,
+      ox: cell.ox, oy: cell.oy, unit: job.unit,
     }, job.clean);
     const fitted = loops.map((L) => fitLoop(L, job.tol));
     for (const F of fitted) curves += F.segs.length;
@@ -98,16 +99,20 @@ export function traceSettings(plan, g, letters) {
  */
 export function makeJobs(plan, g, chars, letters, format, { region = null, rowsPerJob = 6 } = {}) {
   const base = traceSettings(plan, g, letters);
-  const R = region || { c0: 0, c1: g.cols, r0: 0, r1: g.rows };
+  // a region is rows r0..r1 and boxes whose middle lies in x0..x1 (mm from gx)
+  const R = region || { x0: -Infinity, x1: Infinity, r0: 0, r1: g.rows };
   const jobs = [];
   for (let r0 = R.r0; r0 < R.r1; r0 += rowsPerJob) {
     const r1 = Math.min(R.r1, r0 + rowsPerJob);
     const cells = [], offs = [], parts = [];
     let total = 0;
     for (let r = r0; r < r1; r++) {
-      for (let c = R.c0; c < R.c1; c++) {
-        const i = r * g.cols + c, gl = plan.glyphs[plan.cellGlyph[i]];
-        cells.push({ c, r, ch: gl.empty ? null : gl.ch });
+      for (let i = g.rowStart[r]; i < g.rowStart[r + 1]; i++) {
+        const mid = g.cx[i] + g.cwid[i] / 2;
+        if (mid < R.x0 || mid >= R.x1) continue;
+        const gl = plan.glyphs[plan.cellGlyph[i]];
+        // the letter sits centered in its box
+        cells.push({ i, r, ch: gl.empty ? null : gl.ch, ox: g.gx + g.cx[i] + (g.cwid[i] - g.cn[i]) / 2, oy: g.gy + r * g.ch });
         offs.push(total);
         const a = plan.offsets[i], b = plan.offsets[i + 1];
         parts.push(plan.Rv.subarray(a, b)); total += b - a;
@@ -117,7 +122,7 @@ export function makeJobs(plan, g, chars, letters, format, { region = null, rowsP
     let p = 0;
     for (const s of parts) { Rv.set(s, p); p += s.length; }
     const job = { ...base, format, cells, offs: Int32Array.from(offs), Rv };
-    if (plan.color) job.fills = cells.map(({ c, r }) => fillOf(plan, r * g.cols + c));
+    if (plan.color) job.fills = cells.map(({ i }) => fillOf(plan, i));
     jobs.push(job);
   }
   return jobs;
@@ -229,13 +234,20 @@ export async function posterPDF(g, texts, opts, deflate) {
       }
     }
     if (print.textLayer && chars) {
-      // invisible (render mode 3) Courier, stretched so each character sits on its cell
-      const fs = g.ch * 0.8 * K, tz = (g.cw * K) / (0.6 * fs) * 100;
-      c += `BT 3 Tr /F2 ${fmt(fs, 2)} Tf ${fmt(tz, 2)} Tz\n`;
+      // invisible (render mode 3) Courier, stretched so each character sits on its cell;
+      // proportional rows place every character on its own box
+      const fs = g.ch * 0.8 * K;
+      c += `BT 3 Tr /F2 ${fmt(fs, 2)} Tf\n`;
       for (let r = 0; r < g.rows; r++) {
-        const row = chars.slice(r * g.cols, (r + 1) * g.cols).join('');
-        const x = (o + g.gx) * K, y = (PH - (o + g.gy + (r + 0.8) * g.ch)) * K;
-        c += `1 0 0 1 ${fmt(x)} ${fmt(y)} Tm ${pdfString(row)} Tj\n`;
+        const y = (PH - (o + g.gy + (r + 0.8) * g.ch)) * K;
+        if (!g.prop) {
+          const row = chars.slice(g.rowStart[r], g.rowStart[r + 1]).join('');
+          c += `${fmt((g.cw * K) / (0.6 * fs) * 100, 2)} Tz 1 0 0 1 ${fmt((o + g.gx) * K)} ${fmt(y)} Tm ${pdfString(row)} Tj\n`;
+          continue;
+        }
+        for (let i = g.rowStart[r]; i < g.rowStart[r + 1]; i++) {
+          c += `${fmt((g.cwid[i] * K) / (0.6 * fs) * 100, 2)} Tz 1 0 0 1 ${fmt((o + g.gx + g.cx[i]) * K)} ${fmt(y)} Tm ${pdfString(chars[i])} Tj\n`;
+        }
       }
       c += 'ET\n';
     }
@@ -283,28 +295,44 @@ export async function testStripPDF(result, trace, deflate, { paper = 'A4', name 
 
   // 1. the poster crop, centered, whole cells
   const cropTop = M + 13, cropH = 110;
-  const nc = Math.max(1, Math.min(g.cols, Math.floor(usable / g.cw))), nr = Math.max(1, Math.min(g.rows, Math.floor(cropH / g.ch)));
-  const c0 = Math.max(0, Math.floor((g.cols - nc) / 2)), r0 = Math.max(0, Math.floor((g.rows - nr) / 2));
-  const cropJobs = makeJobs(plan, g, chars, s.letters, 'pdf', { region: { c0, c1: c0 + nc, r0, r1: r0 + nr } });
+  // the middle `usable` mm of the rows (whole boxes; with monospaced letters, whole columns)
+  const nr = Math.max(1, Math.min(g.rows, Math.floor(cropH / g.ch)));
+  const r0 = Math.max(0, Math.floor((g.rows - nr) / 2));
+  let rx0 = Math.max(0, (g.rowW - usable) / 2), rx1 = Math.min(g.rowW, rx0 + usable);
+  if (!g.prop) { const nc = Math.max(1, Math.min(g.cols, Math.floor(usable / g.cw))), c0 = Math.max(0, Math.floor((g.cols - nc) / 2)); rx0 = c0 * g.cw; rx1 = (c0 + nc) * g.cw; }
+  const cropJobs = makeJobs(plan, g, chars, s.letters, 'pdf', { region: { x0: rx0, x1: rx1, r0, r1: r0 + nr } });
+  // the boxes actually taken: their outer edges
+  let bx0 = Infinity, bx1 = -Infinity;
+  for (const job of cropJobs) for (const cell of job.cells) { bx0 = Math.min(bx0, g.cx[cell.i]); bx1 = Math.max(bx1, g.cx[cell.i] + g.cwid[cell.i]); }
+  if (!isFinite(bx0)) { bx0 = rx0; bx1 = rx1; }
+  const nc = (bx1 - bx0) / g.cw;   // the crop's width, in letter widths
   const cropTexts = (await trace(cropJobs)).map((r) => r.text);
-  const ax = g.gx + c0 * g.cw, ay = g.gy + r0 * g.ch;
+  const ax = g.gx + bx0, ay = g.gy + r0 * g.ch;
   const art = artObject(doc, g, g.H, cropTexts, [ax, ay, ax + nc * g.cw, ay + nr * g.ch]);
   const ox = M + (usable - nc * g.cw) / 2;
   const bg = backgroundOf(plan);
   if (bg) c += `q ${bg.map((v) => fmt(v, 4)).join(' ')} rg ${fmt(ox * K)} ${fmt((ph - cropTop - nr * g.ch) * K)} ${fmt(nc * g.cw * K)} ${fmt(nr * g.ch * K)} re f Q\n`;
   c += `q 1 0 0 1 ${fmt((ox - ax) * K)} ${fmt((ph - cropTop - g.H + ay) * K)} cm /Art Do Q\n`;
-  c += label(M, cropTop + nr * g.ch + 4, 7, `Above: the middle of the poster at true size (columns ${c0 + 1}-${c0 + nc}, rows ${r0 + 1}-${r0 + nr}).`, ph);
+  c += label(M, cropTop + nr * g.ch + 4, 7, `Above: the middle of the poster at true size (rows ${r0 + 1}-${r0 + nr}).`, ph);
 
   // 2. gray ramp in letters: 11 flat steps 0..100%, each clamped to its letters' reach
   const rampTop = cropTop + nr * g.ch + 9;
   const steps = 11, blockW = usable / steps;
   const bc = Math.max(1, Math.floor((blockW - 2) / g.cw)), br = Math.max(1, Math.min(3, Math.floor(18 / g.ch)));
-  const rg = { ...g, cols: bc * steps, rows: br, gx: 0, gy: 0 };
+  const rg = monoCells({ ...g, cols: bc * steps, rows: br, gx: 0, gy: 0 });
   const rampChars = [];
   const textChars = chars.filter((ch) => ch !== ' ');
   for (let i = 0; i < rg.cols * rg.rows; i++) rampChars.push(textChars.length ? textChars[i % textChars.length] : 'A');
-  const C = new Float32Array(rg.cols * MAP_X * rg.rows * MAP_Y);
-  for (let y = 0; y < rg.rows * MAP_Y; y++) for (let x = 0; x < rg.cols * MAP_X; x++) C[y * rg.cols * MAP_X + x] = Math.floor(x / (bc * MAP_X)) / (steps - 1);
+  if (g.prop) {
+    // a proportional poster's ramp uses its letters: each at its natural
+    // width, centered in its ramp box, as letters sit in the poster's boxes
+    rg.prop = true;
+    const gs = glyphSet(s.letters.set || 1, g.aspect, true);
+    for (let i = 0; i < rg.n; i++) rg.cn[i] = Math.min(rg.cwid[i], glyphWidth(rampChars[i], gs) * rg.unit);
+  }
+  const MX = rg.mapX, MY = rg.mapY;
+  const C = new Float32Array(rg.cols * MX * rg.rows * MY);
+  for (let y = 0; y < rg.rows * MY; y++) for (let x = 0; x < rg.cols * MX; x++) C[y * rg.cols * MX + x] = Math.floor(x / (bc * MX)) / (steps - 1);
   // fitted characters: the ramp is drawn as the poster is, one weight with
   // characters chosen for each step; otherwise the text's letters, thicker per step
   const fitted = s.text.source === 'choose';
@@ -315,7 +343,7 @@ export async function testStripPDF(result, trace, deflate, { paper = 'A4', name 
   const rampRefs = [];
   // each block sits in its own slot: shift block k right by k * (blockW - bc * cw)
   for (let k = 0; k < steps; k++) {
-    const sub = makeJobs(rplan, rg, rampChars, s.letters, 'pdf', { region: { c0: k * bc, c1: (k + 1) * bc, r0: 0, r1: br }, rowsPerJob: 3 });
+    const sub = makeJobs(rplan, rg, rampChars, s.letters, 'pdf', { region: { x0: k * bc * g.cw, x1: (k + 1) * bc * g.cw, r0: 0, r1: br }, rowsPerJob: 3 });
     const t = (await trace(sub)).map((r) => r.text);
     const a = artObject(doc, rg, rg.rows * rg.ch, t, [k * bc * g.cw, 0, (k + 1) * bc * g.cw, br * g.ch]);
     const bx = M + k * blockW + (blockW - bc * g.cw) / 2 - k * bc * g.cw;

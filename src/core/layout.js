@@ -42,18 +42,173 @@ export function grid(poster, print = {}, cellOverride = null) {
   const area = m === 0 && bleed
     ? { x: -bleed, y: -bleed, w: W + 2 * bleed, h: H + 2 * bleed }
     : { x: m, y: m, w: Math.max(1, W - 2 * m), h: Math.max(1, H - 2 * m) };
-  const cw = cellOverride || poster.cellW, ch = cw * CELL_ASPECT;
+  const aspect = poster.aspect || CELL_ASPECT;
+  const cw = cellOverride || poster.cellW, ch = cw * aspect;
   const cols = Math.max(1, Math.floor(area.w / cw + 1e-9)), rows = Math.max(1, Math.floor(area.h / ch + 1e-9));
-  return {
-    W, H, bleed, area, cw, ch, unit: cw / 2, cols, rows,
+  // image samples per cell: 9 down and about as many across as keeps them
+  // square in mm (6 at the usual 2 x 3)
+  const mapY = 9, mapX = Math.max(2, Math.round(mapY / aspect));
+  const g = {
+    W, H, bleed, area, cw, ch, unit: ch / 3, aspect, mapX, mapY, cols, rows,
     gx: area.x + (area.w - cols * cw) / 2, gy: area.y + (area.h - rows * ch) / 2,
   };
+  return monoCells(g);
+}
+
+// ---------- letter boxes ----------
+//
+// Every grid carries its letters as boxes, row by row:
+//   n          how many
+//   rowStart   the first box of each row (rows + 1 entries)
+//   cx, cwid   each box's left edge (mm from gx) and width
+//   cn         the letter's natural width: a letter in a box wider than
+//              itself sits centered in it, with paper either side
+//   crow       each box's row
+//   rowW, mw, mh   a row's width in mm, and the coverage map's size
+// A monospaced grid is cols equal boxes per row; a proportional one has
+// letters of their own widths, each row filled edge to edge (propCells).
+
+/** Equal boxes, cols to a row. */
+export function monoCells(g) {
+  const n = g.cols * g.rows;
+  g.n = n; g.prop = false;
+  g.rowStart = Int32Array.from({ length: g.rows + 1 }, (_, r) => r * g.cols);
+  g.cx = Float64Array.from({ length: n }, (_, i) => (i % g.cols) * g.cw);
+  g.cwid = new Float64Array(n).fill(g.cw);
+  g.cn = new Float64Array(n).fill(g.cw);
+  g.crow = Int32Array.from({ length: n }, (_, i) => Math.floor(i / g.cols));
+  g.rowW = g.cols * g.cw;
+  g.mw = g.cols * g.mapX; g.mh = g.rows * g.mapY;
+  return g;
+}
+
+/**
+ * Proportional boxes: each row's letters at their natural widths (mm), the
+ * row's leftover width spread equally over its boxes so it runs edge to
+ * edge. The grid spans the whole letter area's width.
+ * @param rows  per row, the natural widths of its letters
+ */
+export function propCells(g, rows) {
+  g.prop = true;
+  g.rowW = g.area.w;
+  g.gx = g.area.x;
+  const n = rows.reduce((s2, r) => s2 + r.length, 0);
+  g.n = n;
+  g.rowStart = new Int32Array(g.rows + 1);
+  g.cx = new Float64Array(n); g.cwid = new Float64Array(n); g.cn = new Float64Array(n); g.crow = new Int32Array(n);
+  let i = 0;
+  for (let r = 0; r < g.rows; r++) {
+    g.rowStart[r] = i;
+    const row = rows[r] || [];
+    const nat = row.reduce((s2, w) => s2 + w, 0);
+    const extra = row.length ? Math.max(0, g.rowW - nat) / row.length : 0;
+    let x = 0;
+    for (const w of row) { g.cx[i] = x; g.cn[i] = w; g.cwid[i] = w + extra; g.crow[i] = r; x += w + extra; i++; }
+  }
+  g.rowStart[g.rows] = i;
+  // the coverage map: the letter size's pitch, across the whole row
+  g.mw = Math.max(1, Math.round(g.rowW / (g.cw / g.mapX)));
+  g.mh = g.rows * g.mapY;
+  return g;
+}
+
+/** The box at x (mm from gx) in row r, or -1. */
+export function cellIndexAt(g, r, x) {
+  if (r < 0 || r >= g.rows) return -1;
+  if (!g.prop) { const c = Math.floor(x / g.cw); return c < 0 || c >= g.cols ? -1 : r * g.cols + c; }
+  let lo = g.rowStart[r], hi = g.rowStart[r + 1] - 1;
+  if (hi < lo || x < 0 || x >= g.cx[hi] + g.cwid[hi]) return -1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (g.cx[m] <= x) lo = m; else hi = m - 1; }
+  return lo;
+}
+
+/** A box's stretch of the coverage map, in map columns. */
+export function boxSpan(g, i) {
+  const p = g.mw / g.rowW;
+  return [g.cx[i] * p, (g.cx[i] + g.cwid[i]) * p];
+}
+
+/** The mean of a map (mw wide) over box i: fractional columns, the row's mapY rows. */
+export function boxMean(g, M, i) {
+  const [x0, x1] = boxSpan(g, i);
+  const r = g.crow[i];
+  let s2 = 0, wsum = 0;
+  const a = Math.max(0, Math.floor(x0)), b = Math.min(g.mw, Math.ceil(x1));
+  for (let j = a; j < b; j++) {
+    const f = Math.min(x1, j + 1) - Math.max(x0, j);
+    if (f <= 0) continue;
+    let col = 0;
+    for (let y = 0; y < g.mapY; y++) col += M[(r * g.mapY + y) * g.mw + j];
+    s2 += f * col; wsum += f * g.mapY;
+  }
+  return wsum ? s2 / wsum : 0;
+}
+
+/**
+ * Fill rows with proportional letters (natural widths in mm from widthOf).
+ * Like fillCells: repeat starts the text again; once and cut pad with
+ * spaces. Rows break at any character, or with `wrap` at spaces (a word
+ * longer than a row is still broken). Each row is later spread to the edge.
+ * @returns {{rows: string[][], used, total, fits}}
+ */
+export function fillProp(text, rowW, nRows, widthOf, mode, spaces = 'dot', wrap = false) {
+  const src = [...text];
+  const total = src.length;
+  const rows = [];
+  let used = 0;
+  const pad = () => ' ';
+  if (!src.length) {
+    for (let r = 0; r < nRows; r++) { const row = []; let x = 0; while (x + widthOf(' ') <= rowW + 1e-9) { row.push(' '); x += widthOf(' '); } rows.push(row); }
+    return { rows, used: 0, total: 0, fits: true };
+  }
+  // the stream of tokens: words (wrap) or single characters
+  const unit = mode === 'repeat' && spaces !== 'remove' && src[src.length - 1] !== ' ' ? src.concat(' ') : src;
+  const tokens = wrap && spaces !== 'remove'
+    ? unit.join('').split(/( )/).filter((t) => t.length).map((t) => [...t])
+    : unit.map((c) => [c]);
+  let ti = 0, part = null, ended = false;
+  const next = () => {
+    if (part) { const t = part; part = null; return t; }
+    if (ti >= tokens.length) { if (mode !== 'repeat') { ended = true; return null; } ti = 0; }
+    return tokens[ti++];
+  };
+  const w = (tok) => tok.reduce((s2, c) => s2 + widthOf(c), 0);
+  for (let r = 0; r < nRows; r++) {
+    const row = [];
+    let x = 0;
+    for (;;) {
+      if (ended) {
+        // after the text: spaces to the end of the row
+        if (x + widthOf(' ') > rowW + 1e-9) break;
+        row.push(pad()); x += widthOf(' ');
+        continue;
+      }
+      const tok = next();
+      if (tok === null) continue;
+      if (wrap && tok.length === 1 && tok[0] === ' ' && row.length === 0) continue;   // no space at a row's start
+      const tw = w(tok);
+      if (x + tw <= rowW + 1e-9) { row.push(...tok); x += tw; used += tok.length; continue; }
+      if (tok.length > 1 && row.length === 0) {
+        // a word longer than a row: as much as fits
+        let k = 0;
+        while (k < tok.length && x + widthOf(tok[k]) <= rowW + 1e-9) { row.push(tok[k]); x += widthOf(tok[k]); k++; }
+        used += k; part = tok.slice(k);
+        break;
+      }
+      part = tok;
+      break;
+    }
+    if (wrap) while (row.length > 1 && row[row.length - 1] === ' ') row.pop();   // no space at a row's end
+    rows.push(row);
+  }
+  const fits = mode === 'repeat' || (ended || (part === null && ti >= tokens.length));
+  return { rows, used, total, fits };
 }
 
 /** The largest cell width (to 0.01 mm) at which `n` characters fill the area at least once. */
-export function fitCellWidth(n, area) {
-  const count = (cw) => Math.floor(area.w / cw + 1e-9) * Math.floor(area.h / (cw * CELL_ASPECT) + 1e-9);
-  let lo = 0.2, hi = Math.min(area.w, area.h / CELL_ASPECT);
+export function fitCellWidth(n, area, aspect = CELL_ASPECT) {
+  const count = (cw) => Math.floor(area.w / cw + 1e-9) * Math.floor(area.h / (cw * aspect) + 1e-9);
+  let lo = 0.2, hi = Math.min(area.w, area.h / aspect);
   if (count(hi) >= n) return Math.floor(hi * 100) / 100;
   for (let it = 0; it < 60; it++) {
     const mid = (lo + hi) / 2;
