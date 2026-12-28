@@ -67,6 +67,27 @@ export function run() {
     const f = fillCells('AB', 7, 'repeat');
     const c = fillCells('ABCDE', 3, 'cut');
     check('repeat puts a space between copies; cut stops when full', f.chars.join('') === 'AB AB A' && c.chars.join('') === 'ABC');
+    // breaking lines at spaces: rows of 8
+    const rows = (r) => { const s2 = r.chars.join(''); return [0, 8, 16, 24].map((k) => s2.slice(k, k + 8)); };
+    const w1 = fillCells('THE QUICK BROWN FOX', 32, 'once', 'dot', 8, true);
+    check('breaking at spaces moves a word that does not fit to the next row, padding with blanks',
+      rows(w1).join('|') === 'THE     |QUICK   |BROWN   |FOX     ' && w1.fits, rows(w1).join('|'));
+    const w2 = fillCells('ANTIDISESTABLISHMENT IS', 24, 'once', 'dot', 8, true);
+    check('a word longer than a row is broken across rows', rows(w2).slice(0, 3).join('|') === 'ANTIDISE|STABLISH|MENT IS ', rows(w2).join('|'));
+    const wc = fillCells('THE QUICK BROWN FOX', 32, 'once', 'dot', 8, true, 'center');
+    check('centered: each row\'s spare cells split between its ends (the odd one at the end)',
+      rows(wc).join('|') === '  THE   | QUICK  | BROWN  |  FOX   ', rows(wc).join('|'));
+    const wj = fillCells('A BC DE F GH IJ', 24, 'once', 'dot', 8, true, 'justify');
+    check('justified: spare cells go between the words, wider gaps first, and the last line stays left',
+      rows(wj).slice(0, 2).join('|') === 'A  BC DE|F GH IJ ', rows(wj).join('|'));
+    const wj1 = fillCells('ONE TWO THREE', 24, 'cut', 'dot', 8, true, 'justify');
+    const wj2 = fillCells('AB CD EFGH IJ', 8, 'cut', 'dot', 8, true, 'justify');
+    check('justified: a row of one word stays left; a row the grid cuts off mid-text is still justified',
+      rows(wj1).slice(0, 2).join('|') === 'ONE  TWO|THREE   ' && rows(wj2)[0] === 'AB    CD', `${rows(wj1).join('|')} / ${rows(wj2)[0]}`);
+    const wr = fillCells('AB CD EF', 24, 'repeat', 'dot', 8, true, 'justify');
+    check('justified while repeating: every row runs edge to edge', rows(wr).slice(0, 3).every((r) => r[0] !== ' ' && r[7] !== ' '), rows(wr).join('|'));
+    const w3 = fillCells('AB CD', 16, 'repeat', 'dot', 8, true);
+    check('repeating while breaking at spaces starts the text again', rows(w3).slice(0, 2).join('|') === 'AB CD AB|CD AB CD', rows(w3).join('|'));
   }
 
   section('core.plan', 'Error diffusion keeps the mean; varying within letters keeps each letter\'s coverage.');
@@ -108,6 +129,19 @@ export function run() {
       if (Math.abs(nd.achieved[i] - Math.min(gl.cMax, Math.max(gl.cMin, nd.target[i]))) > 1e-6) own = false;
     }
     check('with error diffusion off, every cell takes its own tone clamped to its reach (nothing passed on)', own);
+    // "cut" with lines broken at spaces: the too-long note must count the
+    // cells wrapping leaves empty, and its size must really fit
+    {
+      const words = Array.from({ length: 120 }, (_, k) => ['ALPHA', 'BRAVO', 'CHARLIE', 'DELTA', 'ECHO'][k % 5]).join(' ');
+      const small = { poster: { paper: 'custom', width: 60, height: 90, orientation: 'portrait', margin: 0, cellW: 3 } };
+      const wrapped = P.run({ ...small, text: { text: words, fill: 'cut', wrap: true } });
+      const plain = P.run({ ...small, text: { text: words, fill: 'cut', wrap: false } });
+      const fc = wrapped.info.fitCell;
+      const atFit = P.run({ ...small, text: { text: words, fill: 'once', wrap: true } });
+      check('cut with lines broken at spaces offers a size that really fits once (smaller than without wrapping)',
+        fc && plain.info.fitCell && fc < plain.info.fitCell && atFit.g.cw <= fc + 1e-9,
+        `wrapped ${fc} mm, unwrapped ${plain.info.fitCell} mm; fit once picks ${atFit.g.cw} mm`);
+    }
     const cache1 = P.run(s), cache2 = P.run(s);
     check('an unchanged run reuses the cached plan', cache1.plan === cache2.plan);
     void MAP_X; void MAP_Y; void makePlan;

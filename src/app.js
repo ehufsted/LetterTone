@@ -364,11 +364,11 @@ function setByPath(path, v) {
 }
 function getByPath(path) { const [g, k] = path.split('.'); return state.settings[g][k]; }
 
-function snapshot() { return { s: JSON.stringify(state.settings), image: state.image }; }
+function snapshot() { return { s: JSON.stringify(state.settings), image: state.image, name: state.name, created: state.created }; }
 function commit() {
   const snap = snapshot();
   const top = state.history[state.hIndex];
-  if (top && top.s === snap.s && top.image === snap.image) return;
+  if (top && top.s === snap.s && top.image === snap.image && top.name === snap.name) return;
   state.history.splice(state.hIndex + 1);
   state.history.push(snap);
   if (state.history.length > 200) state.history.shift();
@@ -378,6 +378,7 @@ function commit() {
 }
 function restore(snap) {
   state.settings = withDefaults(JSON.parse(snap.s));
+  if (snap.name !== undefined) { state.name = snap.name; state.created = snap.created; $('projectName').value = state.name; }
   if (snap.image !== state.image) setImageObject(snap.image, false);
   syncControls(); replan(0);
 }
@@ -450,6 +451,7 @@ $('projectFile').addEventListener('change', async (e) => {
 async function applyProject(p, fileName = '') {
   state.settings = p.settings;
   state.name = p.name || fileName.replace(/\.lettertone\.json$|\.json$/i, '') || 'Untitled poster';
+  $('projectName').value = state.name;
   state.created = p.created || null;
   if (p.image) await loadDataURL(p.image.name, p.image.dataURL, false);
   else setImageObject(null, false);   // a project saved without an image must not keep the current one
@@ -565,6 +567,10 @@ const bindings = [
   bindSelect('caps', 'text.caps', { toValue: (v) => v === 'caps', fromValue: (v) => (v ? 'caps' : 'typed') }),
   bindSelect('spaces', 'text.spaces'),
   bindCheck('stripPunct', 'text.stripPunct'),
+  bindCheck('wrap', 'text.wrap'),
+  bindSeg('alignSeg', 'align', 'text.align'),
+  bindRange('variety', 'text.variety', { scale: 100, fmt: (v) => `${v}%` }),
+  { sync: () => { $('projectName').value = state.name; } },
   bindSeg('sourceSeg', 'source', 'text.source'),
   bindRange('shape', 'text.shape', { scale: 100, fmt: (v) => `${v}%` }),
   bindNumber('weight', 'letters.weight', { min: 0.05, max: 10 }),
@@ -686,6 +692,7 @@ function updateVisibility() {
   const s = state.settings;
   const choose = s.text.source === 'choose';
   $('chooseGroup').hidden = !choose;
+  $('alignRow').hidden = !s.text.wrap || s.text.spaces === 'remove';
   $('textGroup').hidden = choose;
   $('weightRow').hidden = !choose;
   $('varyRow').hidden = choose;
@@ -700,8 +707,9 @@ function updateVisibility() {
   const cm = s.color.mode;
   $('colorGroup').hidden = cm === 'black';
   $('countRow').hidden = cm !== 'palette';
-  $('compress').disabled = cm !== 'black';
-  $('saturation').disabled = cm === 'black';   // black mode sees lightness only
+  // controls that do nothing in this mode are hidden, not grayed out
+  $('compressRow').hidden = cm !== 'black';     // color sets coverage itself
+  $('saturationRow').hidden = cm === 'black';   // black sees lightness only
   renderSwatches();
 }
 
@@ -722,6 +730,59 @@ for (const [id, set] of Object.entries(CHARSETS)) {
   $(id).addEventListener('click', () => { state.settings.text.charset = set; syncControls(); commit(); replan(0); });
 }
 
+// ---------- help, project name, New, presets ----------
+
+// each section's "?" shows or hides its explanations (without folding the section)
+for (const b of document.querySelectorAll('.help-btn')) {
+  b.addEventListener('click', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const d = b.closest('details');
+    const on = d.classList.toggle('show-help');
+    b.setAttribute('aria-expanded', String(on));
+    if (on) d.open = true;
+  });
+}
+
+$('projectName').addEventListener('input', () => { state.name = $('projectName').value.trim() || 'Untitled poster'; scheduleAutosave(); });
+$('projectName').addEventListener('change', commit);   // a finished rename is an undo step
+
+$('newProject').addEventListener('click', async () => {
+  state.settings = withDefaults({ text: { text: SAMPLE_TEXT } });
+  state.name = 'Untitled poster'; state.created = null;
+  try {
+    const blob = await (await fetch(SAMPLE_IMAGE.url)).blob();
+    await loadDataURL(SAMPLE_IMAGE.name, await readAsDataURL(blob), false);
+  } catch { setImageObject(null, false); }
+  syncControls(); state.view.fitted = false;
+  commit(); replan(0);
+  setStatus('new poster (Undo brings back the last one)');
+});
+
+// a custom paper with the image's proportions, as wide as the paper is now
+$('matchImage').addEventListener('click', () => {
+  const im = state.image;
+  if (!im || !state.sum) return;
+  const [iw, ih] = im.natural || [im.canvas.width, im.canvas.height];
+  // the crop fills the letter area: the paper less its margins, or with no
+  // margin and bleed on, the paper plus the bleed
+  const W = state.sum.g.W, m = state.settings.poster.margin || 0, b = state.sum.g.bleed || 0;
+  const inset = m > 0 ? 2 * m : -2 * b;
+  const H = Math.round(((W - inset) * ih / iw + inset) * 10) / 10;
+  Object.assign(state.settings.poster, {
+    paper: 'custom', width: Math.round(W * 10) / 10, height: H,
+    orientation: W > H ? 'landscape' : 'portrait',
+  });
+  state.settings.image.crop = { cx: 0.5, cy: 0.5, zoom: 1 };
+  syncControls(); state.view.fitted = false; commit(); replan(0);
+});
+
+$('whiteOnBlack').addEventListener('click', () => {
+  const c = state.settings.color;
+  Object.assign(c, { mode: 'duotone', auto: false, paper: '#000000' });
+  c.inks = ['#ffffff', ...c.inks.slice(1)];
+  syncControls(); commit(); replan(0);
+});
+
 // ---------- view bar ----------
 
 function setMode(mode) {
@@ -738,7 +799,7 @@ for (const b of $('viewSeg').querySelectorAll('button')) b.addEventListener('cli
 $('showSpecimen').addEventListener('click', () => setMode('specimen'));
 $('squintOn').addEventListener('change', () => { $('squintD').hidden = $('squintVal').hidden = !$('squintOn').checked; requestRender(); });
 $('squintD').addEventListener('input', () => { $('squintVal').textContent = `${$('squintD').value} m`; requestRender(); });
-$('warnOn').addEventListener('change', requestRender);
+$('warnOn').addEventListener('change', () => { $('statWarnWrap').hidden = !$('warnOn').checked; requestRender(); });
 $('loupeOn').addEventListener('change', () => { if (!$('loupeOn').checked) { $('loupe').style.display = 'none'; $('loupeLabel').style.display = 'none'; } });
 $('compare').addEventListener('change', () => { $('wipe').hidden = $('compare').value !== 'wipe'; fitView(); draw(); requestRender(); });
 $('wipe').addEventListener('input', draw);
@@ -753,7 +814,8 @@ function updateNotes() {
   const s = state.settings;
   $('statGrid').textContent = `${g.cols} × ${g.rows} = ${(g.cols * g.rows).toLocaleString()} letters`;
   $('statLetter').textContent = `${g.cw.toFixed(2)} × ${g.ch.toFixed(2)} mm`;
-  $('statRange').textContent = m.color ? `color error ΔE ${m.color.dE.toFixed(1)}` : m.range.compress ? `${pct(m.range.lo)}–${pct(m.range.hi)}` : 'as the image';
+  $('statRangeLabel').textContent = m.color ? 'color error' : 'tones';
+  $('statRange').textContent = m.color ? `ΔE ${m.color.dE.toFixed(1)}` : m.range.compress ? `${pct(m.range.lo)}–${pct(m.range.hi)}` : 'as the image';
   $('statInk').textContent = pct(m.meanInk);
   const nw = m.nDark + m.nLight;
   $('statWarn').textContent = nw ? `${m.nDark.toLocaleString()} too dark, ${m.nLight.toLocaleString()} too light` : 'none';
@@ -878,6 +940,7 @@ async function start() {
     await loadDataURL(SAMPLE_IMAGE.name, await readAsDataURL(blob), false);
   } catch { setImageObject(null, false); }
   state.name = 'Sonnet 18';
+  $('projectName').value = state.name;
   commit();
   replan(0);
   const saved = await idbGet('current');
