@@ -125,17 +125,77 @@ export function normalizeText(raw, opts, supported) {
 }
 
 /**
+ * Fill rows with whole words: a word that does not fit on what is left of a
+ * row starts the next one. A word longer than a row is broken. "repeat"
+ * starts the text again; otherwise the cells after the text are spaces.
+ * Each row's spare cells (blank spaces) go where `align` puts them:
+ *   left     all at the end
+ *   center   half at each end (the odd one at the end)
+ *   justify  between the words, as evenly as whole cells allow (the wider
+ *            gaps first); a row of one word, and the text's last row, stay left
+ * @returns {{chars, used, total, fits}} fits: every word was placed
+ */
+function wrapCells(src, n, cols, mode, align = 'left') {
+  const words = src.join('').split(' ').filter((w) => w.length);
+  const chars = new Array(n).fill(' ');
+  const total = src.length;
+  if (!words.length) return { chars, used: 0, total, fits: true };
+  const rows = Math.floor(n / cols);
+  let wi = 0, part = null, used = 0, done = false;
+  const next = () => {
+    if (part !== null) { const w = part; part = null; return w; }
+    if (wi >= words.length) { if (mode !== 'repeat') return null; wi = 0; }
+    return words[wi++];
+  };
+  for (let r = 0; r < rows && !done; r++) {
+    // the words of this row
+    const line = [];
+    let len = 0;
+    for (;;) {
+      const w = next();
+      if (w === null) { done = true; break; }
+      const need = (line.length ? 1 : 0) + w.length;
+      if (len + need <= cols) { line.push(w); len += need; continue; }
+      if (!line.length) { line.push(w.slice(0, cols)); len = cols; part = w.slice(cols); break; }   // longer than a row
+      part = w;
+      break;
+    }
+    if (!line.length) break;
+    const spare = cols - len;
+    const last = done && mode !== 'repeat';
+    let col = align === 'center' ? Math.floor(spare / 2) : 0;
+    const gaps = line.length - 1;
+    const stretch = align === 'justify' && gaps > 0 && !last;
+    line.forEach((w, k) => {
+      for (const ch of w) chars[r * cols + col++] = ch;
+      used += w.length;
+      if (k < gaps) col += 1 + (stretch ? Math.floor(spare / gaps) + (k < spare % gaps ? 1 : 0) : 0);
+    });
+  }
+  const fits = mode === 'repeat' || (part === null && wi >= words.length);
+  return { chars, used, total, fits };
+}
+
+/** Whether `text` wrapped at spaces fits once in cols x rows cells. */
+export function wrapFits(text, cols, rows) {
+  return wrapCells([...text], cols * rows, cols, 'once').fits;
+}
+
+/**
  * The character of every cell, row by row.
  *  repeat  the text again and again (a space between copies)
  *  once    the text once; any cells left over are spaces
  *  cut     the text once from the start, cut off when the grid is full
+ * With `wrap`, rows break at spaces (wrapCells) instead of inside words,
+ * aligned left, centered or justified.
  * @returns {{chars: string[], used: number, total: number}}
  *   used: how many characters of the text are placed (cut and once modes)
  */
-export function fillCells(text, n, mode, spaces = 'dot') {
+export function fillCells(text, n, mode, spaces = 'dot', cols = 0, wrap = false, align = 'left') {
   const chars = new Array(n);
   const src = [...text];
   if (!src.length) { chars.fill(' '); return { chars, used: 0, total: 0 }; }
+  if (wrap && cols > 0 && spaces !== 'remove') return wrapCells(src, n, cols, mode, align);
   if (mode === 'repeat') {
     const unit = spaces === 'remove' ? src : src[src.length - 1] === ' ' ? src : src.concat(' ');
     for (let i = 0; i < n; i++) chars[i] = unit[i % unit.length];

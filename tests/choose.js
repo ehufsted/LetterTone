@@ -38,6 +38,17 @@ export async function run() {
   for (let i = 0; i < r.plan.achieved.length; i++) { want += r.plan.target[i]; got += r.plan.achieved[i]; }
   check('error diffusion keeps the mean tone (within 2%)', Math.abs(want - got) / r.plan.achieved.length < 0.02, `${num(got / r.plan.achieved.length, 4)} vs ${num(want / r.plan.achieved.length, 4)}`);
 
+  // 3b. variety: fewer repeats of the neighbor's character, tone still kept
+  {
+    const flatGray = makeRGBA(60, 30, () => [120, 120, 120]);
+    const repeats = (res) => { let n = 0; for (let i = 1; i < res.chars.length; i++) if (i % res.g.cols && res.chars[i] === res.chars[i - 1]) n++; return n; };
+    const meanAch = (res) => res.plan.achieved.reduce((a, b) => a + b, 0) / res.plan.achieved.length;
+    const v0 = build(flatGray, { shape: 0.5, variety: 0 }), v1 = build(flatGray, { shape: 0.5, variety: 1 });
+    check('variety cuts repeats of the neighbor’s character on a flat gray, keeping the tone within 2%',
+      repeats(v1) < repeats(v0) * 0.6 && Math.abs(meanAch(v1) - meanAch(v0)) < 0.02,
+      `side-by-side repeats ${repeats(v0)} -> ${repeats(v1)}; ink ${num(meanAch(v0) * 100, 1)}% -> ${num(meanAch(v1) * 100, 1)}%`);
+  }
+
   // 4. the character set is respected; too-heavy characters are left out
   const caps = build(ramp, { charset: ' AEIOU' });
   check('only characters from the set are used', caps.chars.every((c) => ' AEIOU'.includes(c)));

@@ -10,7 +10,9 @@
 //     tone:   squared difference of their means
 // by the "match shapes" setting (0: tone only, 1: shape only). With error
 // diffusion on, the tone a cell misses passes to its neighbors as in
-// makePlan, so areas keep their tone even with few characters.
+// makePlan, so areas keep their tone even with few characters. "Variety"
+// charges a little for repeating the character beside or above, so flat
+// areas do not fill with one character.
 //
 // A character whose legibility limit is thinner than R would close up at
 // that weight, so it is left out (and listed). A space in the set is a blank
@@ -22,6 +24,10 @@ import { makePlan, strokeLimits, MAP_X, MAP_Y } from './plan.js';
 
 export { DEFAULT_CHARSET };
 const ERR_CAP = 0.1;
+/** The score charged for repeating a neighbor's character at full variety
+ *  (about a 5% tone difference, squared): enough to swap among near-equal
+ *  characters, too little to pick a clearly wrong one. */
+const REPEAT = 0.0025;
 const NP = MAP_X * MAP_Y;
 
 /** The uniform radius, units (effective, like strokeLimits): never under the thinnest. */
@@ -60,7 +66,7 @@ export function candidates(charset, set, R, lim) {
  * @param shape  0..1, the weight of shape against tone
  * @returns {Array<string|null>} null = blank
  */
-export function chooseChars(g, C, cands, { shape = 0.5, diffuse = true } = {}) {
+export function chooseChars(g, C, cands, { shape = 0.5, diffuse = true, variety = 0 } = {}) {
   const n = g.cols * g.rows, mw = g.cols * MAP_X;
   const out = new Array(n);
   const err = new Float32Array(n);
@@ -77,6 +83,11 @@ export function chooseChars(g, C, cands, { shape = 0.5, diffuse = true } = {}) {
       }
       mean /= NP;
       const e = err[i], want = mean + e;
+      // variety: a charge for repeating the character beside or above
+      const dx0 = ltr ? 1 : -1;
+      const beside = c - dx0 >= 0 && c - dx0 < g.cols ? out[i - dx0] : undefined;
+      const above = r > 0 ? out[i - g.cols] : undefined;
+      const charge = variety * REPEAT;
       let best = Infinity, bk = 0;
       for (let k = 0; k < list.length; k++) {
         const cand = list[k];
@@ -87,6 +98,10 @@ export function chooseChars(g, C, cands, { shape = 0.5, diffuse = true } = {}) {
           const p = cand.pat;
           for (let j = 0; j < NP; j++) { const d = p[j] - t[j] - e; ssd += d * d; }
           score += shape * ssd / NP;
+        }
+        if (charge && cand.ch !== null) {
+          if (cand.ch === beside) score += charge;
+          if (cand.ch === above) score += charge;
         }
         if (score < best) { best = score; bk = k; }
       }
@@ -110,7 +125,7 @@ export function chooserFor(g, s) {
   const lim = strokeLimits(g, s.letters, s.print);
   const R = uniformRadius(g, s.letters, s.print);
   const cands = candidates(s.text.charset ?? DEFAULT_CHARSET, s.letters.set || 1, R, lim);
-  return { R, cands, shape: s.text.shape ?? 0.5, diffuse: s.letters.diffuse !== false };
+  return { R, cands, shape: s.text.shape ?? 0.5, diffuse: s.letters.diffuse !== false, variety: s.text.variety ?? 0 };
 }
 
 /**

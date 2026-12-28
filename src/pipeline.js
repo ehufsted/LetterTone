@@ -4,7 +4,7 @@
 // letter slider does not resample the image.
 
 import { charsOf } from './core/skeletons.js';
-import { grid, fitCellWidth, normalizeText, fillCells } from './core/layout.js';
+import { grid, fitCellWidth, normalizeText, fillCells, wrapFits } from './core/layout.js';
 import { planCrop, coverageMap, colorMaps } from './core/tone.js';
 import { makePlan, MAP_X, MAP_Y } from './core/plan.js';
 import { makeColorPlan } from './core/color.js';
@@ -21,6 +21,22 @@ export class Pipeline {
 
   /** @param luma {w, h, Y} linear luminance, with R, G, B (linear) for the color modes */
   setImage(luma) { this.luma = luma || WHITE; this.lumaId++; this.cache = {}; }
+
+  /** Whether the text fits once in grid g (breaking at spaces wastes row ends). */
+  fitsOnce(text, n0, s, g) {
+    if (s.text.wrap && s.text.spaces !== 'remove') return wrapFits(text, g.cols, g.rows);
+    return n0 <= g.cols * g.rows;
+  }
+
+  /** The largest letter size (0.01 mm steps) at which the text fits once. */
+  fitOnceWidth(text, n0, s, area) {
+    let cw = fitCellWidth(n0, area);
+    if (!(s.text.wrap && s.text.spaces !== 'remove')) return cw;
+    // shrink until the wrapped text fits
+    let g = grid(s.poster, s.print, cw);
+    while (cw > 0.5 && !wrapFits(text, g.cols, g.rows)) { cw = Math.round((cw - 0.02) * 100) / 100; g = grid(s.poster, s.print, cw); }
+    return cw;
+  }
 
   /**
    * @returns {{g, chars, plan, info}}
@@ -42,12 +58,12 @@ export class Pipeline {
     if (choose) {
       // the letter size is the user's
     } else if (s.text.fill === 'once' && n0) {
-      g = grid(s.poster, s.print, fitCellWidth(n0, g.area));
-    } else if (s.text.fill === 'cut' && n0 > g.cols * g.rows) {
-      fitCell = fitCellWidth(n0, g.area);
+      g = grid(s.poster, s.print, this.fitOnceWidth(norm.text, n0, s, g.area));
+    } else if (s.text.fill === 'cut' && n0 && !this.fitsOnce(norm.text, n0, s, g)) {
+      fitCell = this.fitOnceWidth(norm.text, n0, s, g.area);
     }
     const n = g.cols * g.rows;
-    let { chars, used, total } = choose ? { chars: null, used: 0, total: 0 } : fillCells(norm.text, n, s.text.fill, s.text.spaces);
+    let { chars, used, total } = choose ? { chars: null, used: 0, total: 0 } : fillCells(norm.text, n, s.text.fill, s.text.spaces, g.cols, !!s.text.wrap, s.text.align);
 
     // the wanted coverage map
     const mw = g.cols * MAP_X, mh = g.rows * MAP_Y;

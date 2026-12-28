@@ -122,6 +122,23 @@
   .name { font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
   .chip { border: 1px solid var(--warn); color: var(--warn); border-radius: 4px; padding: 0 5px; font: 12px ui-monospace, Consolas, monospace; }
+  input.text {
+    background: #12131a; color: var(--text); border: 1px solid var(--line); border-radius: 4px;
+    padding: 3px 6px; font: 12px ui-monospace, Consolas, monospace; flex: 1 1 auto; min-width: 0;
+  }
+  header input.text { font: inherit; flex: 0 0 auto; }
+  /* explanations sit behind each section's "?" */
+  .note.help { display: none; }
+  details.show-help > .body .note.help { display: block; }
+  .help-btn {
+    margin-left: auto; padding: 0 6px; font-size: 11px; line-height: 16px; border-radius: 50%;
+    background: transparent; color: var(--dim); border: 1px solid var(--line);
+  }
+  details.show-help .help-btn { background: var(--accent); color: #10131a; }
+  details > summary:has(.help-btn)::after { margin-left: 8px; }
+  details.sub { margin: 10px 0 0; border-style: dashed; }
+  details.sub > summary { text-transform: none; letter-spacing: 0; font-size: 12px; }
+  details.sub > .row, details.sub > p, details.sub > .buttons { margin-left: 10px; margin-right: 10px; }
   .swatches { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
   .swatch { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; color: var(--dim); }
   .swatch input[type=color] { width: 40px; height: 28px; padding: 0 2px; border: 1px solid var(--line); border-radius: 4px; background: #12131a; cursor: pointer; }
@@ -161,6 +178,8 @@
   <h1>LetterTone</h1>
   <span class="sub">text &rarr; a poster whose letter weights draw an image</span>
   <div class="buttons">
+    <input type="text" id="projectName" class="text" aria-label="Project name" title="Project name (used for file names)" style="width:180px">
+    <button class="mini" id="newProject" title="Start over with the sample and default settings (undoable)">New</button>
     <button class="mini" id="undo" title="Undo (Ctrl+Z)" disabled>&#8630; Undo</button>
     <button class="mini" id="redo" title="Redo (Ctrl+Shift+Z)" disabled>&#8631; Redo</button>
     <button class="mini" id="openProject" title="Open a saved project (.json)">Open…</button>
@@ -172,7 +191,7 @@
 <main>
   <aside>
     <details open>
-      <summary><span class="step">1</span> Image</summary>
+      <summary><span class="step">1</span> Image <button class="help-btn" type="button" aria-label="Explain this section" aria-expanded="false">?</button></summary>
       <div class="body">
         <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose an image">Drop an image or click</div>
         <div class="name" id="imageName"></div>
@@ -182,7 +201,7 @@
           <input type="range" id="zoom" min="1" max="4" step="0.05" value="1">
           <span class="val" id="zoomVal">1.00×</span>
         </div>
-        <div class="buttons"><button class="mini" id="editCrop">Move the crop…</button> <button class="mini" id="resetCrop">Reset crop</button></div>
+        <div class="buttons"><button class="mini" id="editCrop">Edit crop…</button> <button class="mini" id="resetCrop">Reset crop</button></div>
         <div class="row">
           <label for="brightness">Brightness</label>
           <input type="range" id="brightness" min="-100" max="100" step="1" value="0">
@@ -198,7 +217,7 @@
           <input type="range" id="midtones" min="-100" max="100" step="1" value="0">
           <span class="val" id="midtonesVal">0</span>
         </div>
-        <div class="row" title="Colors only: black on white uses lightness alone">
+        <div class="row" id="saturationRow" hidden>
           <label for="saturation">Saturation</label>
           <input type="range" id="saturation" min="-100" max="100" step="1" value="0">
           <span class="val" id="saturationVal">0</span>
@@ -208,14 +227,14 @@
           <input type="range" id="smoothing" min="0" max="3" step="0.05" value="0.5">
           <span class="val" id="smoothingVal">0.50 mm</span>
         </div>
-        <label class="check"><input type="checkbox" id="compress" checked> Fit tones to what the letters can reach</label>
+        <label class="check" id="compressRow"><input type="checkbox" id="compress" checked> Fit tones to what the letters can reach</label>
         <p class="note warn" id="lowResNote" hidden></p>
-        <p class="note">The image is cropped to the letter grid&rsquo;s shape. Tones are measured in linear light, the way ink and paper mix from a distance. <i>Smoothing</i> blurs fine detail that letters cannot follow.</p>
+        <p class="note help">The image is cropped to the letter grid&rsquo;s shape: <i>Edit crop</i> (or the Crop view) to move it, the wheel to zoom. Tones are measured in linear light, the way ink and paper mix from a distance. <i>Smoothing</i> blurs fine detail that letters cannot follow. <i>Fit tones</i> squeezes the image into the range the letters can reach (black only); <i>Saturation</i> makes colors stronger or grayer (color only).</p>
       </div>
     </details>
 
     <details open>
-      <summary><span class="step">2</span> Text</summary>
+      <summary><span class="step">2</span> Text <button class="help-btn" type="button" aria-label="Explain this section" aria-expanded="false">?</button></summary>
       <div class="body">
         <div class="row">
           <label>Letters from</label>
@@ -227,7 +246,7 @@
         <div class="group" id="chooseGroup" hidden>
           <div class="row">
             <label for="charset">Characters</label>
-            <input type="text" id="charset" spellcheck="false" aria-label="Characters the program may use" style="flex:1 1 auto;min-width:0;background:#12131a;color:var(--text);border:1px solid var(--line);border-radius:4px;padding:3px 6px;font:12px ui-monospace,Consolas,monospace">
+            <input type="text" id="charset" class="text" spellcheck="false" aria-label="Characters the program may use">
           </div>
           <div class="buttons"><button class="mini" id="charsetDefault">All</button> <button class="mini" id="charsetCaps">Capitals</button> <button class="mini" id="charsetLower">Lowercase</button> <button class="mini" id="charsetMarks">Marks only</button></div>
           <div class="row">
@@ -235,8 +254,13 @@
             <input type="range" id="shape" min="0" max="100" step="5" value="50">
             <span class="val" id="shapeVal">50%</span>
           </div>
+          <div class="row">
+            <label for="variety">Variety</label>
+            <input type="range" id="variety" min="0" max="100" step="5" value="0">
+            <span class="val" id="varietyVal">0%</span>
+          </div>
           <p class="note" id="chooseNote"></p>
-          <p class="note">Every letter is drawn at one weight (set under Letters), and for each cell the program picks the character that renders that patch of the image best: by its darkness only at 0%, by where its strokes fall at 100%. A space in the set is a blank cell.</p>
+          <p class="note help">Every letter is drawn at one weight (set under Letters), and for each cell the program picks the character that renders that patch of the image best: by its darkness only at 0% <i>Match shapes</i>, by where its strokes fall at 100%. <i>Variety</i> avoids repeating a neighbor&rsquo;s character, so flat areas are less monotonous. A space in the set is a blank cell.</p>
         </div>
         <div class="group" id="textGroup">
         <textarea id="text" rows="6" spellcheck="false" aria-label="Poster text"></textarea>
@@ -254,7 +278,7 @@
           </select>
         </div>
         <div class="row">
-          <label for="caps">Letters</label>
+          <label for="caps">Case</label>
           <select id="caps">
             <option value="caps">All capitals</option>
             <option value="typed">As typed</option>
@@ -268,6 +292,15 @@
             <option value="remove">Removed</option>
           </select>
         </div>
+        <label class="check"><input type="checkbox" id="wrap"> Break lines at spaces, not inside words</label>
+        <div class="row" id="alignRow" hidden>
+          <label>Align</label>
+          <div class="seg" id="alignSeg" role="group" aria-label="Line alignment">
+            <button data-align="left" aria-pressed="true">Left</button>
+            <button data-align="center" aria-pressed="false">Centered</button>
+            <button data-align="justify" aria-pressed="false">Justified</button>
+          </div>
+        </div>
         <label class="check"><input type="checkbox" id="stripPunct"> Remove punctuation and symbols</label>
         <div class="group" id="unsupportedGroup" hidden>
           <p class="note warn" id="unsupportedNote"></p>
@@ -278,20 +311,20 @@
               <option value="skip">Skip them</option>
               <option value="replace">Replace them with…</option>
             </select>
-            <input type="text" id="replaceWith" value="?" maxlength="1" size="2" aria-label="Replacement character" style="width:34px;background:#12131a;color:var(--text);border:1px solid var(--line);border-radius:4px;padding:3px 6px">
+            <input type="text" id="replaceWith" class="text" value="?" maxlength="1" size="2" aria-label="Replacement character" style="width:34px;flex:0 0 auto">
           </div>
         </div>
         <div class="group" id="tooLongGroup" hidden>
           <p class="note warn" id="tooLongNote"></p>
           <button class="mini" id="useFitSize">Use that letter size</button>
         </div>
-        <p class="note">Text runs edge to edge and breaks at any character. Accents are dropped (é &rarr; e) and curly quotes made straight.</p>
+        <p class="note help">Text runs edge to edge and breaks at any character, unless lines break at spaces: then each row's spare cells go at its end (<i>Left</i>), half at each end (<i>Centered</i>), or between its words so rows run edge to edge (<i>Justified</i>; the last line stays left). Accents are dropped (é &rarr; e) and curly quotes made straight; characters the letters do not include are listed.</p>
         </div>
       </div>
     </details>
 
     <details open>
-      <summary><span class="step">3</span> Poster</summary>
+      <summary><span class="step">3</span> Poster <button class="help-btn" type="button" aria-label="Explain this section" aria-expanded="false">?</button></summary>
       <div class="body">
         <div class="row">
           <label for="paper">Paper</label>
@@ -306,6 +339,7 @@
             <span class="unit">mm</span>
           </div>
         </div>
+        <div class="buttons"><button class="mini" id="matchImage" title="A custom size with the image's proportions, as wide as the paper now">Match the image&rsquo;s shape</button></div>
         <div class="row">
           <label>Orientation</label>
           <div class="seg" id="orientSeg" role="group" aria-label="Orientation">
@@ -324,12 +358,12 @@
           <span class="unit" id="cellUnit">× 4.5 mm</span>
         </div>
         <p class="note" id="gridNote"></p>
-        <p class="note">Each letter has a cell of 2 &times; 3 (width &times; height). Small letters show more of the image; big ones read from further away.</p>
+        <p class="note help">Each letter has a cell of 2 &times; 3 (width &times; height); the letter size is the cell&rsquo;s width. Small letters show more of the image; big ones read from further away. <i>Match the image&rsquo;s shape</i> makes a custom paper size with the image&rsquo;s proportions, so nothing is cropped.</p>
       </div>
     </details>
 
     <details open>
-      <summary><span class="step">4</span> Letters</summary>
+      <summary><span class="step">4</span> Letters <button class="help-btn" type="button" aria-label="Explain this section" aria-expanded="false">?</button></summary>
       <div class="body">
         <div class="row" id="weightRow" hidden>
           <label for="weight">Stroke weight</label>
@@ -344,34 +378,20 @@
           </div>
         </div>
         <div class="row">
-          <label for="thinnest">Thinnest stroke</label>
-          <input type="number" id="thinnest" min="0.03" max="2" step="0.01" value="0.1">
-          <span class="unit">mm</span>
-        </div>
-        <div class="row" id="thickestRow">
-          <label for="thickest">Thickest stroke</label>
-          <input type="number" id="thickest" min="0.1" max="20" step="0.05" value="1.5">
-          <span class="unit">mm</span>
-        </div>
-        <div class="row">
-          <label for="gap">Smallest gap</label>
-          <input type="number" id="gap" min="0.03" max="3" step="0.01" value="0.2">
-          <span class="unit">mm</span>
-        </div>
-        <div class="row">
           <label for="legibility">Legibility limit</label>
           <input type="range" id="legibility" min="50" max="150" step="5" value="100">
           <span class="val" id="legibilityVal">100%</span>
         </div>
         <p class="note" id="legibilityNote"></p>
-        <label class="check" title="Where a letter cannot reach its tone or color, pass the difference on to the letters around it"><input type="checkbox" id="diffuse" checked> Error diffusion: pass what a letter cannot reach to its neighbors</label>
+        <label class="check"><input type="checkbox" id="diffuse" checked> Error diffusion</label>
         <p class="note" id="reachNote"></p>
         <div class="buttons"><button class="mini" id="showSpecimen">Show every letter at five weights</button></div>
+        <p class="note help"><i>Per letter</i> gives each letter one weight; <i>Varies within letters</i> lets a letter be thick at one end and thin at the other. The <i>Legibility limit</i> at 100% keeps every space inside a letter, and between letters, at least the smallest gap open (set under Export &rsaquo; Printer limits). <i>Error diffusion</i> passes what a letter cannot reach to the letters around it, so areas keep their overall tone or color; off, the texture is calmer but out-of-reach tones are lost.</p>
       </div>
     </details>
 
     <details open>
-      <summary><span class="step">5</span> Color</summary>
+      <summary><span class="step">5</span> Color <button class="help-btn" type="button" aria-label="Explain this section" aria-expanded="false">?</button></summary>
       <div class="body">
         <div class="row">
           <label for="colorMode">Ink</label>
@@ -382,6 +402,7 @@
             <option value="duotone">Duotone</option>
           </select>
         </div>
+        <div class="buttons"><button class="mini" id="whiteOnBlack">White on black</button></div>
         <div class="group" id="colorGroup" hidden>
           <div class="row">
             <label>Colors</label>
@@ -397,22 +418,13 @@
           <div class="swatches" id="swatches"></div>
           <p class="note" id="colorNote"></p>
         </div>
+        <p class="note help"><i>Letters in color</i>: one background, every letter its own ink, solved so that from afar letter and background mix to the image. <i>Limited palette</i>: 2&ndash;8 inks, each letter in one (screen printing, plotter pens). <i>Duotone</i>: one ink on one background. Colors are fitted to the image, or your own: edit any swatch. <i>White on black</i> is a duotone in white ink on black.</p>
       </div>
     </details>
 
     <details open>
-      <summary><span class="step">6</span> Export</summary>
+      <summary><span class="step">6</span> Export <button class="help-btn" type="button" aria-label="Explain this section" aria-expanded="false">?</button></summary>
       <div class="body">
-        <div class="row">
-          <label for="stripPaper">Test strip</label>
-          <select id="stripPaper"><option value="A4">A4</option><option value="Letter">US Letter</option></select>
-          <button class="mini" id="exportStrip">Print test…</button>
-        </div>
-        <div class="row">
-          <label for="closedGap">Widest closed gap</label>
-          <select id="closedGap"></select>
-        </div>
-        <p class="note" id="spreadNote">Print the test strip at 100%, find the widest gap in its ladder that closed up, and choose it here. Every edge is then drawn thinner by half that, the ink spread.</p>
         <div class="row">
           <label for="format">Format</label>
           <select id="format">
@@ -455,7 +467,35 @@
           <progress id="progress" max="1" value="0"></progress>
           <p class="note" id="progressNote" aria-live="polite"></p>
         </div>
-        <p class="note" id="exportNote">PDF and SVG are filled outlines in 100% black only: no grays, no strokes, no fonts. The PDF is at true size.</p>
+        <p class="note help" id="exportNote">PDF and SVG are filled outlines in 100% black only: no grays, no strokes, no fonts. The PDF is at true size.</p>
+        <details class="sub" id="printerBox">
+          <summary>Printer limits and test print</summary>
+          <div class="row">
+            <label for="thinnest">Thinnest stroke</label>
+            <input type="number" id="thinnest" min="0.03" max="2" step="0.01" value="0.1">
+            <span class="unit">mm</span>
+          </div>
+          <div class="row">
+            <label for="gap">Smallest gap</label>
+            <input type="number" id="gap" min="0.03" max="3" step="0.01" value="0.2">
+            <span class="unit">mm</span>
+          </div>
+          <div class="row" id="thickestRow">
+            <label for="thickest">Thickest stroke</label>
+            <input type="number" id="thickest" min="0.1" max="20" step="0.05" value="1.5">
+            <span class="unit">mm</span>
+          </div>
+          <div class="row">
+            <label for="stripPaper">Test print</label>
+            <select id="stripPaper"><option value="A4">A4</option><option value="Letter">US Letter</option></select>
+            <button class="mini" id="exportStrip">Print test…</button>
+          </div>
+          <div class="row">
+            <label for="closedGap">Widest closed gap</label>
+            <select id="closedGap"></select>
+          </div>
+          <p class="note" id="spreadNote"></p>
+        </details>
       </div>
     </details>
   </aside>
@@ -499,9 +539,9 @@
 <footer>
   <span><b id="statGrid">—</b></span>
   <span>letters <b id="statLetter">—</b></span>
-  <span title="The coverage range tones were fitted into">tones <b id="statRange">—</b></span>
+  <span><span id="statRangeLabel">tones</span> <b id="statRange">—</b></span>
   <span>mean ink <b id="statInk">—</b></span>
-  <span id="statWarnWrap">warnings <b id="statWarn">—</b></span>
+  <span id="statWarnWrap" hidden>warnings <b id="statWarn">—</b></span>
   <span>plan <b id="statTime">—</b></span>
   <span id="status" role="status" aria-live="polite">loading…</span>
 </footer>

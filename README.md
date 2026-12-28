@@ -20,8 +20,10 @@ browsers block its ES modules. Any static server works. Everything runs in the
 browser.
 
 Work down the panel, or jump to any group; every change updates the preview.
+Each group's **?** shows what its controls do. Controls that do nothing in
+the current mode are hidden.
 
-1. **Image.** Drop an image or click to choose one. *Move the crop…* (or the
+1. **Image.** Drop an image or click to choose one. *Edit crop…* (or the
    *Crop* view) drags the crop, and the wheel zooms it. *Brightness*,
    *Contrast* and *Midtones* work on lightness. *Smoothing* blurs detail the
    letters cannot follow. *Saturation* (color modes only) makes colors stronger
@@ -32,7 +34,8 @@ Work down the panel, or jump to any group; every change updates the preview.
    (under Letters), and for each cell the program picks, from the
    *Characters* you allow, the one that renders that patch of the image best.
    *Match shapes* sets how much that choice looks at where the strokes fall
-   (0%: darkness only). A space in the set is a blank cell. Characters that
+   (0%: darkness only), and *Variety* how much it avoids repeating a
+   neighbor's character. A space in the set is a blank cell. Characters that
    would close up at the chosen weight are left out and listed. All the color
    modes and error diffusion work with it.
 
@@ -40,21 +43,27 @@ Work down the panel, or jump to any group; every change updates the preview.
    - *Fill*: *Repeat* fills the poster. *Fit once* sizes the letters so the
      text fits exactly once. *Once, cut off* keeps your letter size and offers
      the size that would fit.
-   - *Letters*: all capitals or as typed. *Spaces*: a dot that can grow,
-     blank, or removed. *Remove punctuation and symbols* leaves only letters,
+   - *Case*: all capitals or as typed. *Spaces*: a dot that can grow,
+     blank, or removed. *Break lines at spaces* moves a word that does not fit
+     to the next row (words longer than a row are still broken). *Align* puts
+     each row's spare cells at its end (*Left*), half at each end
+     (*Centered*), or between its words so rows run edge to edge
+     (*Justified*; the text's last line stays left). Spare cells are spaces,
+     so they show as dots unless *Spaces* is *Blank*. *Remove punctuation and symbols* leaves only letters,
      digits and spaces. A mark between two words becomes a space (red,green
      -> RED GREEN); apostrophes and digit separators join (summer's ->
      SUMMERS, 1,000 -> 1000).
    - Accents are dropped and curly quotes made plain. Anything else the
      letters do not include is listed, and you can skip or replace it.
 3. **Poster.** A and US paper sizes or custom, orientation, margins, and the
-   letter size (a cell's width; its height is 1.5 times that).
+   letter size (a cell's width; its height is 1.5 times that). *Match the
+   image's shape* makes a custom size with the image's proportions, as wide as
+   the paper was, so nothing is cropped.
 4. **Letters.**
    - *Varies within letters* lets one letter be thick at one end and thin at
      the other; *Per letter* (the default) gives each letter one weight.
-   - *Thinnest stroke* and *Smallest gap* are what your printer can hold.
    - *Legibility limit* at 100% keeps every space inside a letter, and
-     between letters, at least the smallest gap. Below 100% letters stay
+     between letters, at least the smallest gap (see Export). Below 100% letters stay
      lighter and more open; above it, darks get darker and letters close up.
    - *Error diffusion* (on by default) passes what a letter cannot reach to
      the letters around it, so areas keep their overall tone or color. Off,
@@ -67,27 +76,29 @@ Work down the panel, or jump to any group; every change updates the preview.
      ink, solved so that from afar letter and background mix to the image.
    - *Limited palette*: the same with 2–8 inks, each letter in one of them.
      This is the mode for screen printing or several plotter pens.
-   - *Duotone*: one ink on one background color.
+   - *Duotone*: one ink on one background color. *White on black* sets a
+     white-ink duotone on black.
 
    *Colors* are either *Fitted to the image* (background and inks chosen for
    the least color error) or *My own*. Editing any swatch switches to your own
    colors, starting from the fitted ones. The note gives the mean color error
    from afar (ΔE; under about 3 is hard to see). Dark images get dark
    backgrounds with light letters, and light images the reverse.
-6. **Export.**
+6. **Export.** Choose the format, then *Export poster*:
+     - PDF: filled outlines at true size. In black mode it is 100% black only;
+       in color the background is one rectangle and each letter has its own
+       sRGB fill. Optional bleed, crop marks, an invisible selectable text
+       layer, or tiling on A4 or Letter with overlap and alignment marks.
+     - SVG: for editing.
+     - PNG: for screens, at 72–300 dpi.
+
+   *Printer limits and test print* (folded away) holds what your printer can
+   hold: *Thinnest stroke*, *Smallest gap*, and *Thickest stroke*.
    - *Print test…* makes one A4 or Letter page at true size: a crop of the
      poster, a gray ramp drawn in letters, a ladder of fine lines and gaps,
      and a 100 mm ruler. Choose the widest gap that closed up under *Widest
      closed gap*. Every edge is then drawn thinner by half of it (the ink
      spread).
-   - *Export poster* writes:
-     - PDF: filled outlines at true size. In black mode it is 100% black only;
-       in color the background is one rectangle and each letter has its own
-       sRGB fill. Optional bleed, crop
-       marks, an invisible selectable text layer, or tiling on A4 or Letter
-       with overlap and alignment marks.
-     - SVG: for editing.
-     - PNG: for screens, at 72–300 dpi.
 
 **Preview.**
 - *Fit* and *100%* (actual print size); drag to pan, scroll to zoom.
@@ -96,10 +107,13 @@ Work down the panel, or jump to any group; every change updates the preview.
 - *Compare* shows the image the letters aim for, side by side or behind a
   wipe.
 - *Tone warnings* tints letters that cannot reach their tone: red where too
-  dark, blue where too light.
+  dark, blue where too light, and counts them in the footer.
 - Keys on the preview: arrows pan, + and − zoom, 0 fits, 1 shows actual size.
 
 **Projects.**
+- The name at the top names the files you save and export.
+- *New* starts over with the sample and default settings (Undo brings the last
+  poster back).
 - *Save* writes one `.lettertone.json` file with the original image and every
   setting. *Open* reads one back.
 - Undo and redo: Ctrl+Z and Ctrl+Shift+Z.
