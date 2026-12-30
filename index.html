@@ -283,7 +283,7 @@
           <label for="fill">Fill</label>
           <select id="fill">
             <option value="repeat">Repeat to fill the poster</option>
-            <option value="once">Fit once (sizes the letters)</option>
+            <option value="once" selected>Fit once (sizes the letters)</option>
             <option value="cut">Once, cut off when full</option>
           </select>
         </div>
@@ -343,9 +343,9 @@
         <div class="group" id="customGroup" hidden>
           <div class="row">
             <label for="paperW">Size</label>
-            <input type="number" id="paperW" min="20" max="5000" step="1" value="594" aria-label="Width in mm">
+            <input type="number" id="paperW" min="20" max="5000" step="1" value="279.4" aria-label="Width in mm">
             <span class="unit">×</span>
-            <input type="number" id="paperH" min="20" max="5000" step="1" value="841" aria-label="Height in mm">
+            <input type="number" id="paperH" min="20" max="5000" step="1" value="215.9" aria-label="Height in mm">
             <span class="unit">mm</span>
           </div>
         </div>
@@ -353,8 +353,8 @@
         <div class="row">
           <label>Orientation</label>
           <div class="seg" id="orientSeg" role="group" aria-label="Orientation">
-            <button data-orient="portrait" aria-pressed="true">Portrait</button>
-            <button data-orient="landscape" aria-pressed="false">Landscape</button>
+            <button data-orient="portrait" aria-pressed="false">Portrait</button>
+            <button data-orient="landscape" aria-pressed="true">Landscape</button>
           </div>
         </div>
         <div class="row">

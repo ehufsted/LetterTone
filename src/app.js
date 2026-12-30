@@ -8,7 +8,7 @@ import { DEFAULT_CHARSET } from './core/skeletons.js';
 import { PAPER_NAMES } from './core/layout.js';
 import { linearRGB, planCrop } from './core/tone.js';
 import { GAP_LADDER, pngSize } from './core/export.js';
-import { SAMPLE_IMAGE, SAMPLE_TEXT } from './app/sample.js';
+import { SAMPLE_IMAGE, SAMPLE_NAME, SAMPLE_TEXT } from './app/sample.js';
 
 const $ = (id) => document.getElementById(id);
 const MAX_IN = 2400;                    // longest side an image is reduced to for planning
@@ -1024,7 +1024,7 @@ async function start() {
     const blob = await (await fetch(SAMPLE_IMAGE.url)).blob();
     await loadDataURL(SAMPLE_IMAGE.name, await readAsDataURL(blob), false);
   } catch { setImageObject(null, false); }
-  state.name = 'Sonnet 18';
+  state.name = SAMPLE_NAME;
   $('projectName').value = state.name;
   commit();
   replan(0);

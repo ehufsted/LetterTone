@@ -96,7 +96,7 @@ export function run() {
     const img = makeRGBA(60, 90, (x, y) => { const v = 255 * (0.5 + 0.4 * Math.sin(x / 6) * Math.cos(y / 9)) + 20 * (rand() - 0.5); return [v, v, v]; });
     P.setImage(linearLuma(img));
     const s = {
-      text: { text: 'The quick brown fox jumps over the lazy dog 0123456789', caps: true },
+      text: { text: 'The quick brown fox jumps over the lazy dog 0123456789', caps: true, fill: 'repeat' },
       poster: { paper: 'custom', width: 120, height: 180, orientation: 'portrait', margin: 0, cellW: 3 },
       image: { compress: true },
     };
@@ -195,6 +195,6 @@ export function run() {
     }
     check('a non-project file, another format and a newer version are all refused', refused === 3);
     const old = parse('{"manifest":{"format":"lettertone-project","formatVersion":1},"text":{"text":"x"}}');
-    check('missing settings are filled with defaults', old.settings.poster.paper === 'A1' && old.settings.text.text === 'x');
+    check('missing settings are filled with defaults', old.settings.poster.paper === 'Letter' && old.settings.text.text === 'x');
   }
 }

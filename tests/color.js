@@ -15,7 +15,7 @@ const poster = (cols, rows, cellW = 3) => ({
 });
 const build = (img, color, extra = {}) => {
   const P = new Pipeline(); P.setImage(linearRGB(img));
-  return P.run({ text: { text: 'Colour me letters 0123456789', caps: true }, poster: poster(24, 12), image: { smoothing: 0.3 }, color, ...extra });
+  return P.run({ text: { text: 'Colour me letters 0123456789', caps: true, fill: 'repeat' }, poster: poster(24, 12), image: { smoothing: 0.3 }, color, ...extra });
 };
 const flat = (rgb) => makeRGBA(8, 8, () => rgb);
 const Y = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
@@ -51,7 +51,7 @@ export async function run() {
       spread(gray) < 1e-6 && spread(more) > spread(base) && Math.abs(lum(gray) - lum(base)) < 1e-6 && Math.abs(lum(more) - lum(base)) < 1e-6,
       `spread ${num(spread(gray), 4)} / ${num(spread(base), 4)} / ${num(spread(more), 4)}`);
     const P = new Pipeline(); P.setImage(im);
-    const s0 = { text: { text: 'AB' }, poster: poster(8, 4) };
+    const s0 = { text: { text: 'AB', fill: 'repeat' }, poster: poster(8, 4) };
     const k0 = P.run(s0).plan.achieved.join(), k1 = P.run({ ...s0, image: { saturation: 0.8 } }).plan.achieved.join();
     check('saturation leaves black on white unchanged', k0 === k1);
   }
