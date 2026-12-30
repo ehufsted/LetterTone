@@ -235,7 +235,13 @@ letter's ink Q by coverage a, in linear light: `(1 − a) P + a Q`.
 
 - **Skeleton sets.** A project file names its skeleton set
   (`letters.set`). Sets are never edited in place: an improvement is a new
-  numbered set in `skeletons.SETS`, and a saved poster keeps exporting the
-  same shapes. Generated outlines are never saved.
+  numbered set in `skeletons.SETS`, and a saved poster keeps its
+  letterforms. Generated outlines are never saved.
+- **What a saved poster keeps.** Its settings, image and letterforms. The
+  planning (tone fitting, error diffusion, the choice of fitted characters)
+  may improve between versions, so a poster reopened in a newer LetterTone
+  can come out slightly different stroke by stroke. Within one version the
+  same project always exports the same file. `manifest.app` records the
+  version that saved it.
 - **Project format.** The project format has its own version
   (`manifest.formatVersion`). A newer file is refused rather than misread.

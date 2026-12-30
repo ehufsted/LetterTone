@@ -196,11 +196,6 @@ export function template(ch, set, res) {
   return tp;
 }
 
-/** Forget cached templates (the export's fine ones are large). */
-export function dropTemplates(res = null) {
-  for (const k of [...tplCache.keys()]) if (res === null || k.endsWith(':' + res)) tplCache.delete(k);
-}
-
 // ---------- coverage ----------
 
 const sampleCache = new Map();
@@ -432,7 +427,14 @@ function skeletonPaths(g) {
   return g._paths;
 }
 
-function strokeOfVertex(g, k) { vertexInStroke(g, k, -1); return g._vs[k]; }
+/** The stroke vertex k belongs to (a table built once per geometry). */
+function strokeOfVertex(g, k) {
+  if (!g._vs) {
+    g._vs = new Int16Array(g.verts.length / 2).fill(-1);
+    for (let s = 0; s < g.segA.length; s++) { g._vs[g.segA[s]] = g.segStroke[s]; g._vs[g.segB[s]] = g.segStroke[s]; }
+  }
+  return g._vs[k];
+}
 
 /**
  * The closest two strokes come, segment against segment: 0 where they cross.
@@ -465,14 +467,6 @@ function segSegDist(V, p0, p1, q0, q1) {
   return Math.min(
     segDist(ax, ay, cx, cy, dx, dy).d, segDist(bx, by, cx, cy, dx, dy).d,
     segDist(cx, cy, ax, ay, bx, by).d, segDist(dx, dy, ax, ay, bx, by).d);
-}
-
-function vertexInStroke(g, k, a) {
-  if (!g._vs) {
-    g._vs = new Int16Array(g.verts.length / 2).fill(-1);
-    for (let s = 0; s < g.segA.length; s++) { g._vs[g.segA[s]] = g.segStroke[s]; g._vs[g.segB[s]] = g.segStroke[s]; }
-  }
-  return g._vs[k] === a;
 }
 
 

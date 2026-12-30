@@ -100,9 +100,6 @@ export class RowDiffuser {
     }
   }
 
-  /** A letter that passes nothing on (diffusion off for it) still ends the carry. */
-  skip() { this.carry.fill(0); }
-
   deposit(s0, s1, amount, k) {
     const span = s1 - s0;
     if (!(span > 0) || !amount) return;

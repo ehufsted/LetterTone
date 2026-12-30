@@ -104,7 +104,8 @@ the current mode are hidden.
        sRGB fill. Optional bleed, crop marks, an invisible selectable text
        layer, or tiling on A4 or Letter with overlap and alignment marks.
      - SVG: for editing.
-     - PNG: for screens, at 72–300 dpi.
+     - PNG: for screens, at 72–300 dpi (up to 100 million pixels; the note under
+       *Resolution* gives the size).
 
    *Printer limits and test print* (folded away) holds what your printer can
    hold: *Thinnest stroke* and *Smallest gap*.

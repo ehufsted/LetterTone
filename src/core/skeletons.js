@@ -4,8 +4,8 @@
 //
 // A SAVED POSTER NAMES ITS SET. Improving a letterform means adding a new
 // numbered set and making it the default, never editing a published one:
-// project files carry `skeletonSet`, and an old file must export the same
-// shapes forever (docs/architecture.md, "Versions").
+// project files carry `letters.set`, and an old file must keep drawing the
+// same letterforms (docs/architecture.md, "Versions").
 //
 // Path mini-language, one string per character (tokens are space-separated):
 //   M x y              start a stroke at (x, y)

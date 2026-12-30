@@ -5,8 +5,7 @@ import { section, check, measure, num, makeRGBA } from './runner.js';
 import { Pipeline } from '../src/pipeline.js';
 import { linearLuma } from '../src/core/tone.js';
 import { charsOf } from '../src/core/skeletons.js';
-import { makeJobs, traceChunk, posterPDF, posterSVG, testStripPDF, fittedArea } from '../src/core/export.js';
-import { flattenFitted } from '../src/core/fit.js';
+import { makeJobs, traceChunk, posterPDF, posterSVG, testStripPDF, fittedArea, pngSize } from '../src/core/export.js';
 import { renderKit, renderCoverage } from '../src/core/render.js';
 import { edt, components, opening } from '../src/core/edt.js';
 import { browserDeflate } from '../src/core/pdf.js';
@@ -51,16 +50,21 @@ export async function run() {
   section('export', 'Exported outlines against the plan: tone, the preview, printable minimums, repeatability and the files.');
   const all = charsOf(1).filter((c) => c !== ' ').join('');
 
+  // 0. PNG size: a poster too large for a canvas is refused before drawing, with a dpi that fits
+  {
+    const big = pngSize(841, 1189, 300), fit = pngSize(841, 1189, big.maxDpi), a1 = pngSize(594, 841, 150);
+    check('an A0 PNG at 300 dpi is refused, and the dpi offered instead fits', !big.ok && fit.ok && pngSize(841, 1189, big.maxDpi + 1).ok === false && a1.ok,
+      `${big.w} x ${big.h} px; up to ${big.maxDpi} dpi`);
+  }
+
   // 1. tone accuracy: every character, flat grays, area within 1% of the cell
   let worst = 0, worstAt = '', n = 0;
   for (const gray of [0.08, 0.2, 0.35, 0.6]) {
     const cols = 24, rows = 4;
     const s = flatSetup(all, cols, rows);
-    const v = Math.round(255 * (1 - gray));
     const P = new Pipeline();
     // the image's coverage is exactly `gray` in linear light
     const lin = 1 - gray, enc = lin <= 0.0031308 ? 12.92 * lin : 1.055 * lin ** (1 / 2.4) - 0.055;
-    void v;
     const img = makeRGBA(8, 8, () => [255 * enc, 255 * enc, 255 * enc]);
     P.setImage(linearLuma(img));
     const r = P.run(s);

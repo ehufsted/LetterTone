@@ -7,7 +7,7 @@ import { withDefaults, serialize, parse } from './core/project.js';
 import { DEFAULT_CHARSET } from './core/skeletons.js';
 import { PAPER_NAMES } from './core/layout.js';
 import { linearRGB, planCrop } from './core/tone.js';
-import { GAP_LADDER } from './core/export.js';
+import { GAP_LADDER, pngSize } from './core/export.js';
 import { SAMPLE_IMAGE, SAMPLE_TEXT } from './app/sample.js';
 
 const $ = (id) => document.getElementById(id);
@@ -62,28 +62,53 @@ engine.onmessage = async (ev) => {
   if (m.type === 'error') {
     console.error(m.message, m.stack);
     clearTimeout(busyTimer); setBusy(false);
+    if (m.id === planId) planSettled();
     if (m.id === state.exportId) endExport('Export failed: ' + m.message, true);
     renderBusy = false; loupeBusy = false;
     setStatus('error: ' + m.message, 'bad');
   }
 };
 
-let planTimer = 0, busyTimer = 0;
+// One plan at a time: the worker cannot stop a plan once begun, so while one
+// runs, later changes wait and only the newest settings are sent after it
+// (a slow plan would otherwise queue one plan per pause in a slider drag).
+let planTimer = 0, busyTimer = 0, planInFlight = false, planWanted = false;
 /** Dim the preview, with a note, while a slow plan runs. */
 function setBusy(on) { $('stage').classList.toggle('busy', on); $('busy').hidden = !on; }
 function replan(delay = 30) {
   clearTimeout(planTimer);
-  planTimer = setTimeout(() => {
-    planId = nextId();
-    setStatus('planning…');
-    clearTimeout(busyTimer);
-    busyTimer = setTimeout(() => setBusy(true), 300);
-    engine.postMessage({ type: 'update', id: planId, settings: state.settings });
-  }, delay);
+  planTimer = setTimeout(sendPlan, delay);
+}
+function sendPlan() {
+  planTimer = 0;
+  if (planInFlight) { planWanted = true; return; }
+  planInFlight = true;
+  planId = nextId();
+  setStatus('planning…');
+  clearTimeout(busyTimer);
+  busyTimer = setTimeout(() => setBusy(true), 300);
+  engine.postMessage({ type: 'update', id: planId, settings: state.settings });
+}
+/** The plan in flight has answered: send the one waiting, if any. */
+function planSettled() {
+  planInFlight = false;
+  if (planWanted) { planWanted = false; sendPlan(); }
+}
+/**
+ * Send a waiting plan now, so that a request posted next (an export) is
+ * answered from the newest settings: the worker takes messages in order.
+ * The plan in flight, if any, is superseded; its answer will be dropped.
+ */
+function flushPlan() {
+  if (!planTimer && !planWanted) return;
+  clearTimeout(planTimer);
+  planWanted = false; planInFlight = false;
+  sendPlan();
 }
 
 function onPlan(m) {
   clearTimeout(busyTimer); setBusy(false);
+  planSettled();
   state.sum = m;
   const t = m.target;
   const c = state.targetCanvas || document.createElement('canvas');
@@ -396,11 +421,13 @@ $('undo').addEventListener('click', undo);
 $('redo').addEventListener('click', redo);
 document.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey)) return;
-  if (e.target && (e.target.tagName === 'TEXTAREA' || (e.target.tagName === 'INPUT' && e.target.type === 'text'))) return;
   const k = e.key.toLowerCase();
+  // Ctrl+S saves the project from anywhere, even while typing (not the web page)
+  if (k === 's') { e.preventDefault(); saveProject(); return; }
+  // in a text field, undo and redo are the field's own
+  if (e.target && (e.target.tagName === 'TEXTAREA' || (e.target.tagName === 'INPUT' && e.target.type === 'text'))) return;
   if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
   else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo(); }
-  else if (k === 's') { e.preventDefault(); saveProject(); }
 });
 
 // IndexedDB autosave (crash recovery only; projects live in files)
@@ -710,7 +737,7 @@ function updateVisibility() {
   $('customGroup').hidden = s.poster.paper !== 'custom';
   $('overlapRow').hidden = s.print.tile === 'off';
   $('pdfGroup').hidden = s.print.format !== 'pdf';
-  $('dpiRow').hidden = s.print.format !== 'png';
+  $('dpiRow').hidden = $('dpiNote').hidden = s.print.format !== 'png';
   // "fit once" sizes the letters only when they come from the text
   const fitOnce = s.text.fill === 'once' && s.text.source !== 'choose';
   $('cellW').disabled = fitOnce;
@@ -938,22 +965,26 @@ function updateNotes() {
     $('colorNote').textContent = `${what} Mean color error from afar: ΔE ${m.color.dE.toFixed(1)} (under about 3 is hard to see). ` +
       (s.color.auto ? 'Colors are fitted to the image; edit a swatch to set your own.' : 'Using your colors; choose "Fitted" to fit them again.');
   }
+  const png = pngSize(g.W, g.H, s.print.pngDpi || 150);
+  $('dpiNote').textContent = `${png.w.toLocaleString()} × ${png.h.toLocaleString()} pixels.` +
+    (png.ok ? '' : ` Too large for the browser: choose ${png.maxDpi} dpi or less, or export PDF.`);
+  $('dpiNote').className = png.ok ? 'note' : 'note warn';
   $('spreadNote').textContent = s.print.spread
     ? `Ink spread ${s.print.spread} mm: every edge is drawn ${s.print.spread} mm inside, so it prints where it should.`
     : 'Print the test strip at 100%, find the widest gap in its ladder that closed up, and choose it here. Every edge is then drawn thinner by half that, the ink spread.';
 }
 
-let statusTimer = 0;
 function setStatus(msg, cls = '') {
   const el = $('status');
   el.textContent = msg; el.className = cls;
-  clearTimeout(statusTimer);
 }
 
 // ---------- export ----------
 
 function startExport(kind) {
   if (!state.sum) return;
+  // the export reads the worker's current plan: bring it up to date first
+  flushPlan();
   if (state.exportId) engine.postMessage({ type: 'cancel', id: state.exportId });
   state.exportId = nextId();
   $('progressBox').hidden = false; $('cancelExport').hidden = false;

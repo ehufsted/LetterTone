@@ -3,11 +3,12 @@
 // A project is one JSON file: a manifest, the original image (as a data URL)
 // and every setting. Generated outlines are never saved; they are recreated
 // from these. `letters.set` names the skeleton set, so a saved poster keeps
-// exporting the same shapes after the letterforms are improved.
+// its letterforms after they are improved (planning may still change between
+// versions; docs/architecture.md, "Versions").
 
 import { DEFAULT_CHARSET } from './skeletons.js';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 export const FORMAT = 'lettertone-project';
 export const FORMAT_VERSION = 1;
 

@@ -6,7 +6,7 @@
 import { charsOf, glyphSet, glyphWidth } from './core/skeletons.js';
 import { grid, fitCellWidth, normalizeText, fillCells, wrapFits, fillProp, propCells, propFrame } from './core/layout.js';
 import { planCrop, coverageMap, colorMaps, autoLevels } from './core/tone.js';
-import { makePlan, MAP_X, MAP_Y } from './core/plan.js';
+import { makePlan } from './core/plan.js';
 import { makeColorPlan } from './core/color.js';
 import { makeChooserPlan, autoWeight } from './core/choose.js';
 import { withDefaults } from './core/project.js';
@@ -132,7 +132,10 @@ export class Pipeline {
     }
     // ...and the plan also on the whole poster setting (letter widths and shape
     // change the characters, the boxes and the glyphs without changing the map's size)
-    const planKey = JSON.stringify([mapKey, s.poster, s.print.bleed, s.text, s.letters, s.print.spread, colorMode ? s.color : null]);
+    // (fitted characters ignore the text; only they use the stroke weight)
+    const planKey = JSON.stringify([mapKey, s.poster, s.print.bleed,
+      choose ? { ...s.text, text: null } : s.text, choose ? s.letters : { ...s.letters, weight: null },
+      s.print.spread, colorMode ? s.color : null]);
     if (this.cache.planKey !== planKey) {
       this.cache.plan = colorMode ? makeColorPlan(g, chars, this.cache.rgb, s)
         : choose ? makeChooserPlan(g, this.cache.map, s) : makePlan(g, chars, this.cache.map, s);

@@ -15,13 +15,13 @@
 
 import { Pipeline } from './pipeline.js';
 import { renderKit, renderView } from './core/render.js';
-import { makeJobs, traceChunk, posterPDF, posterSVG, testStripPDF, backgroundOf } from './core/export.js';
+import { makeJobs, traceChunk, posterPDF, posterSVG, testStripPDF, backgroundOf, pngSize } from './core/export.js';
 import { linearToHex } from './core/color.js';
 import { browserDeflate } from './core/pdf.js';
 import { encodeSRGB } from './core/tone.js';
 import { charsOf, glyphSet, glyphWidth } from './core/skeletons.js';
 import { monoCells, propCells, boxSpan } from './core/layout.js';
-import { makePlan, MAP_X, MAP_Y, glyphInfo } from './core/plan.js';
+import { makePlan, glyphInfo } from './core/plan.js';
 
 const pipe = new Pipeline();
 let cur = null;        // last pipeline result
@@ -104,7 +104,8 @@ async function doExport(msg) {
   let curves = 0;
   if (msg.kind === 'png') {
     const dpi = r.s.print.pngDpi || 150, mpp = 25.4 / dpi;
-    const w = Math.round(r.g.W / mpp), h = Math.round(r.g.H / mpp);
+    const { w, h, ok, maxDpi } = pngSize(r.g.W, r.g.H, dpi);
+    if (!ok) throw new Error(`a ${dpi} dpi PNG of this poster would be ${w.toLocaleString()} × ${h.toLocaleString()} pixels, too large for the browser; choose ${maxDpi} dpi or less, or export PDF`);
     const k2 = renderKit(r.plan);
     const canvas = new OffscreenCanvas(w, h), ctx = canvas.getContext('2d');
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);

@@ -1,8 +1,11 @@
 // The poster's geometry and its text: paper, margins, the letter grid, and
 // which character goes in which cell.
 //
-// Every cell is 2 x 3 (width x height), one character each. Text runs edge to
-// edge and breaks at any character, so the grid is always full.
+// A cell is one letter wide and `poster.aspect` letter widths tall (2 x 3
+// units at the usual 1 : 1.5). Letters are laid out as boxes, row by row
+// (see "letter boxes" below): equal boxes for monospaced letters, letters at
+// their own widths for proportional ones. Rows break at any character, or
+// with wrap at spaces; either way every row is filled (with spaces if need be).
 
 /** Paper sizes, portrait, in mm. */
 export const PAPERS = {
@@ -249,17 +252,6 @@ const PLAIN = {
 };
 
 /**
- * Normalize text to the characters the skeleton set draws.
- *  - accents are dropped (é -> e) and typographic marks made plain (’ -> ')
- *  - capitals mode upper-cases everything
- *  - all whitespace becomes single spaces; `spaces: 'remove'` drops them
- *  - `stripPunct` removes punctuation and symbols without gluing words
- *    together (see stripMarks), leaving letters, digits and spaces
- *  - anything else is unsupported: skipped, or replaced by `replaceWith`
- * @param supported  Set of the characters the skeleton set draws
- * @returns {{text: string, unsupported: Array<[char, count]>}}
- */
-/**
  * Remove punctuation and symbols without gluing words together:
  *  - apostrophes join (summer's -> summers)
  *  - a period or comma between digits joins (3.5 -> 35, 1,000 -> 1000)
@@ -274,6 +266,17 @@ function stripMarks(s) {
   return s.replace(/[\p{P}\p{S}]/gu, '');
 }
 
+/**
+ * Normalize text to the characters the skeleton set draws.
+ *  - accents are dropped (é -> e) and typographic marks made plain (’ -> ')
+ *  - capitals mode upper-cases everything
+ *  - all whitespace becomes single spaces; `spaces: 'remove'` drops them
+ *  - `stripPunct` removes punctuation and symbols without gluing words
+ *    together (see stripMarks), leaving letters, digits and spaces
+ *  - anything else is unsupported: skipped, or replaced by `replaceWith`
+ * @param supported  Set of the characters the skeleton set draws
+ * @returns {{text: string, unsupported: Array<[char, count]>}}
+ */
 export function normalizeText(raw, opts, supported) {
   const { caps = true, spaces = 'dot', unsupported = 'skip', replaceWith = '?', stripPunct = false } = opts;
   let s = String(raw || '');

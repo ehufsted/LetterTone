@@ -4,7 +4,7 @@ import { section, check, num, makeRGBA } from './runner.js';
 import { Pipeline } from '../src/pipeline.js';
 import { linearRGB } from '../src/core/tone.js';
 import { candidates, chooseChars, uniformRadius } from '../src/core/choose.js';
-import { strokeLimits, MAP_X, MAP_Y } from '../src/core/plan.js';
+import { strokeLimits } from '../src/core/plan.js';
 import { grid } from '../src/core/layout.js';
 import { makeJobs, traceChunk, fittedArea, testStripPDF } from '../src/core/export.js';
 
@@ -72,7 +72,6 @@ export async function run() {
     }
     check('matching shapes, a patch drawn like L, T, I or X picks that very character', ok, picks.join(' '));
     // tone only can't tell L from T if they are equally dark; shape can
-    void MAP_X; void MAP_Y;
   }
 
   // 6. color modes work with fitted characters
