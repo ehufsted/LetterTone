@@ -634,6 +634,7 @@ const bindings = [
   bindSelect('stripPaper', 'print.stripPaper'),
   bindSelect('colorMode', 'color.mode'),
   bindNumber('inkCount', 'color.count', { min: 2, max: 8, integer: true }),
+  bindRange('minContrast', 'color.minContrast', { fmt: (v) => (v ? String(v) : 'off') }),
   { sync: () => { for (const b of $('colorAutoSeg').querySelectorAll('button')) b.setAttribute('aria-pressed', String((b.dataset.auto === 'auto') === !!state.settings.color.auto)); } },
 ];
 for (const b of $('colorAutoSeg').querySelectorAll('button')) {
@@ -964,6 +965,22 @@ function updateNotes() {
         : 'One ink on one background color; the weight of the letters does the rest.';
     $('colorNote').textContent = `${what} Mean color error from afar: ΔE ${m.color.dE.toFixed(1)} (under about 3 is hard to see). ` +
       (s.color.auto ? 'Colors are fitted to the image; edit a swatch to set your own.' : 'Using your colors; choose "Fitted" to fit them again.');
+    // minimum contrast: how many letters it holds back, and your own inks that break it
+    const c = m.color.contrast, parts = [];
+    let weak = [];
+    if (c && c.D > 0) {
+      weak = c.inkL ? c.inkL.map((dl, k) => [dl, k]).filter(([dl]) => dl < c.D - 0.25) : [];
+      if (weak.length) {
+        const name = (k) => (c.inkL.length === 1 ? 'The ink' : `Ink ${k + 1}`);
+        parts.push(weak.map(([dl, k]) => `${name(k)} is only ${Math.round(dl)} steps of lightness from the background`).join('; ') +
+          `, under the minimum of ${c.D}: its letters will be hard to read up close.`);
+      } else if (c.held) {
+        parts.push(`${c.held.toLocaleString()} letters (${Math.round(100 * c.held / Math.max(1, c.letters))}%) are held at the minimum contrast, ${c.D} steps of lightness from the background; their neighbors make up the difference from afar.`);
+      }
+    }
+    $('contrastNote').textContent = parts.join(' ');
+    $('contrastNote').className = weak.length ? 'note warn' : 'note';   // red only for your own inks that break it
+    $('contrastNote').hidden = !parts.length;
   }
   const png = pngSize(g.W, g.H, s.print.pngDpi || 150);
   $('dpiNote').textContent = `${png.w.toLocaleString()} × ${png.h.toLocaleString()} pixels.` +

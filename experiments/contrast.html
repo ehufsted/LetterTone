@@ -1,0 +1,60 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Contrast study</title>
+<style>body { font: 13px/1.4 system-ui, sans-serif; margin: 16px; } pre { font: 12px/1.35 Consolas, monospace; }</style>
+<h1>Letter-to-background contrast, by minimum contrast setting</h1>
+<p>Default poster (US Letter landscape, sample text fitted once). For every image, color mode and
+minimum contrast D (L* steps): the mean color error from afar (ΔE), the share of letters whose ink is
+within 10 / 20 / 30 L* of the background, and the median lightness difference.</p>
+<pre id="out">running…</pre>
+<script type="module">
+import { Pipeline } from '../src/pipeline.js';
+import { linearRGB } from '../src/core/tone.js';
+import { lab, linearToHex } from '../src/core/color.js';
+import { SAMPLE_TEXT } from '../src/app/sample.js';
+
+const IMAGES = [['rhino', '../assets/rhino.jpg'], ['monalisa', 'img/monalisa.jpg'], ['mandrill', 'img/mandrill.jpg'],
+  ['starryNight', 'img/starryNight.jpg'], ['koi', 'img/koi.jpg'], ['pearlEarring', 'img/pearlEarring.jpg']];
+const only = new URLSearchParams(location.search).get('images');
+if (only) IMAGES.splice(0, IMAGES.length, ...IMAGES.filter(([n]) => only.split(',').includes(n)));
+const MODES = [['free', {}], ['palette', { count: 4 }], ['duotone', {}]];
+const DS = [0, 10, 20, 30, 40];
+const out = document.getElementById('out');
+const lines = [];
+const log = (s) => { lines.push(s); out.textContent = lines.join('\n'); };
+
+async function load(url) {
+  const bmp = await createImageBitmap(await (await fetch(url)).blob());
+  const s = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+  const c = new OffscreenCanvas(Math.round(bmp.width * s), Math.round(bmp.height * s)), x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
+  return linearRGB(x.getImageData(0, 0, c.width, c.height));
+}
+const pad = (s, n) => String(s).padEnd(n);
+const pct = (v) => `${Math.round(v * 100)}%`.padStart(4);
+try {
+  log(pad('image', 13) + pad('mode', 9) + pad('D', 4) + pad('ΔE', 6) + '<10  <20  <30  median  background  inks');
+  for (const [name, url] of IMAGES) {
+    const P = new Pipeline();
+    P.setImage(await load(url));
+    for (const [mode, extra] of MODES) {
+      for (const D of DS) {
+        const r = P.run({ text: { text: SAMPLE_TEXT }, color: { mode, auto: true, minContrast: D, ...extra } });
+        const c = r.plan.color, lp = lab(...c.paper)[0];
+        const dl = [];
+        for (let i = 0; i < r.g.n; i++) {
+          if (r.chars[i] === ' ' || r.plan.glyphs[r.plan.cellGlyph[i]].empty) continue;
+          dl.push(Math.abs(lab(c.inks[3 * i], c.inks[3 * i + 1], c.inks[3 * i + 2])[0] - lp));
+        }
+        dl.sort((a, b) => a - b);
+        const below = (v) => dl.filter((x) => x < v - 1e-6).length / dl.length;
+        log(pad(name, 13) + pad(mode, 9) + pad(D, 4) + pad(c.dE.toFixed(1), 6) +
+          `${pct(below(10))} ${pct(below(20))} ${pct(below(30))}  ${dl[dl.length >> 1].toFixed(0).padStart(5)}   ` +
+          `${linearToHex(c.paper)}     ${c.palette ? c.palette.map(linearToHex).join(' ') : ''}`);
+      }
+    }
+    log('');
+  }
+  log('done');
+} catch (e) { log('ERROR ' + e.stack); }
+</script>

@@ -212,6 +212,22 @@ letter's ink Q by coverage a, in linear light: `(1 − a) P + a Q`.
   spread.
 - **Fit tones** does not apply in color: coverage there is set by color, not
   squeezed into a range.
+- **Minimum contrast** (`color.minContrast`, D in L* steps, at most 50). Thin strokes
+  are told apart by lightness far more than by hue, so a letter must differ
+  from the background by at least D in L*, not in ΔE. `separate(Q, P, D)`
+  moves an ink that is closer toward black or white (a mix with it: in
+  gamut, hue kept), on its own side of the background if that side has room.
+  It is applied wherever inks are made:
+  - free inks, after solving; the coverage map uses the coverage that fits
+    best with the moved ink, and what the letter then misses is diffused;
+  - the background search, which counts the error of moved inks, so it
+    moves away from backgrounds that match large parts of the image;
+  - fitted palettes, after every refitting round. Your own inks are only
+    checked (`plan.color.contrast`).
+  Measured on six images (`experiments/contrast-results.md`): with D = 0, up
+  to 61% of letters were within 10 L* of the background (a white surround,
+  a palette ink matching a dark ground, red on equally light gray); D = 20
+  removed all of them for at most 0.9 ΔE (0.1–0.7 in most cases).
 
 ## Export
 

@@ -443,10 +443,16 @@
             <label for="inkCount">Inks</label>
             <input type="number" id="inkCount" min="2" max="8" step="1" value="4">
           </div>
+          <div class="row">
+            <label for="minContrast">Minimum contrast</label>
+            <input type="range" id="minContrast" min="0" max="50" step="5" value="20">
+            <span class="val" id="minContrastVal">20</span>
+          </div>
           <div class="swatches" id="swatches"></div>
           <p class="note" id="colorNote"></p>
+          <p class="note" id="contrastNote" hidden></p>
         </div>
-        <p class="note help"><i>Letters in color</i>: one background, every letter its own ink, solved so that from afar letter and background mix to the image. <i>Limited palette</i>: 2&ndash;8 inks, each letter in one (screen printing, plotter pens). <i>Duotone</i>: one ink on one background. Colors are fitted to the image, or your own: edit any swatch. <i>White on black</i> is a duotone in white ink on black.</p>
+        <p class="note help"><i>Letters in color</i>: one background, every letter its own ink, solved so that from afar letter and background mix to the image. <i>Limited palette</i>: 2&ndash;8 inks, each letter in one (screen printing, plotter pens). <i>Duotone</i>: one ink on one background. Colors are fitted to the image, or your own: edit any swatch. <i>White on black</i> is a duotone in white ink on black. <i>Minimum contrast</i> keeps every letter at least that many steps of lightness (L*, 0&ndash;100) lighter or darker than the background, so it can be read up close: a letter whose ink would come closer is drawn lighter or darker, and its neighbors make up the difference from afar. 0 turns it off. Fitted inks keep to it; your own colors are only checked.</p>
       </div>
     </details>
 

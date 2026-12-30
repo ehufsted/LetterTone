@@ -43,7 +43,7 @@ function summarize(r) {
   }
   const color = plan.color ? {
     mode: plan.color.mode, paper: linearToHex(plan.color.paper), dE: plan.color.dE,
-    palette: plan.color.palette ? plan.color.palette.map(linearToHex) : null,
+    palette: plan.color.palette ? plan.color.palette.map(linearToHex) : null, contrast: plan.color.contrast,
   } : null;
   // reach of the characters in use, for the Letters note
   const reach = plan.glyphs.filter((gl) => !gl.empty).map((gl, k) => ({ ch: gl.ch, cMin: gl.cMin, cMax: gl.cMax, count: plan.counts[k] }));

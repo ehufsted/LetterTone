@@ -4,7 +4,7 @@
 import { section, check, num, makeRGBA, mkRand, pictureRGBA } from './runner.js';
 import { Pipeline } from '../src/pipeline.js';
 import { linearRGB, encodeSRGB, colorMaps } from '../src/core/tone.js';
-import { aNeed, solveInk, mixOf, hexToLinear, linearToHex, deltaE } from '../src/core/color.js';
+import { aNeed, solveInk, mixOf, hexToLinear, linearToHex, deltaE, separate, lab } from '../src/core/color.js';
 import { renderKit, renderView } from '../src/core/render.js';
 import { makeJobs, traceChunk, posterPDF, posterSVG, backgroundOf } from '../src/core/export.js';
 import { serialize, parse, withDefaults } from '../src/core/project.js';
@@ -133,5 +133,53 @@ export async function run() {
     const s = withDefaults({ color: { mode: 'palette', auto: false, count: 3, paper: '#101010', inks: ['#ff0000', '#00ff00', '#0000ff'] } });
     const back = parse(serialize({ name: 'c', settings: s, image: null })).settings.color;
     check('color settings round-trip, with the inks still a list', Array.isArray(back.inks) && back.inks.join() === '#ff0000,#00ff00,#0000ff' && back.mode === 'palette' && back.auto === false);
+  }
+
+  // 9. minimum contrast: no letter's ink closer in lightness to the background than the minimum
+  {
+    const L = (c) => lab(c[0], c[1], c[2])[0];
+    const rnd = mkRand(23);
+    let worst = Infinity, gamut = true, kept = true, side = true;
+    for (let k = 0; k < 3000; k++) {
+      const P = [rnd(), rnd(), rnd()], Q = k % 10 === 0 ? P.slice() : [rnd(), rnd(), rnd()], D = 5 + 45 * rnd();
+      const R = separate(Q, P, D), d0 = L(Q) - L(P), d1 = L(R) - L(P);
+      if (R.some((v) => v < 0 || v > 1)) gamut = false;
+      if (Math.abs(d0) >= D && R !== Q) kept = false;
+      worst = Math.min(worst, Math.abs(d1) - D);
+      // a moved ink stays on its own side of the background when that side has room
+      const room = d0 > 0 ? L(P) + D <= 100 : L(P) - D >= 0;
+      if (Math.abs(d0) < D && Math.abs(d0) > 0.01 && room && Math.sign(d1) !== Math.sign(d0)) side = false;
+    }
+    check('separate: inks far enough are kept; others move to the minimum, in gamut, on their own side when it has room',
+      kept && gamut && side && worst > -0.05, `closest ${num(worst, 3)} L* past the minimum`);
+    // a gray subject on white: with no minimum, letters in the white surround nearly vanish
+    const subject = makeRGBA(48, 32, (x, y) => ((x - 24) ** 2 / 400 + (y - 16) ** 2 / 100 < 1 ? [120, 115, 110] : [255, 255, 255]));
+    const dls = (r) => {
+      const c = r.plan.color, lp = L(c.paper), out = [];
+      for (let i = 0; i < r.g.n; i++) if (!r.plan.glyphs[r.plan.cellGlyph[i]].empty) out.push(Math.abs(L(c.inks.subarray(3 * i, 3 * i + 3)) - lp));
+      return out;
+    };
+    const off = build(subject, { mode: 'free', auto: true, minContrast: 0 }), on = build(subject, { mode: 'free', auto: true, minContrast: 20 });
+    const faint = dls(off).filter((v) => v < 10).length, minOn = Math.min(...dls(on));
+    check('letters in color: with no minimum, letters on a white surround nearly vanish; at 20 every letter is at least 20 L* from the background',
+      faint > 0 && minOn > 19.7 && on.plan.color.contrast.held > 0 && on.plan.color.contrast.under === 0,
+      `off: ${faint} letters under 10 L*; on: closest ${num(minOn, 1)} L*, ${on.plan.color.contrast.held} held, ΔE ${num(off.plan.color.dE, 1)} -> ${num(on.plan.color.dE, 1)}`);
+    // off is off: 0 never moves an ink, so plans are as they were before the setting
+    let same = true;
+    for (let k = 0; k < 500; k++) { const P = [rnd(), rnd(), rnd()], Q = [rnd(), rnd(), rnd()]; if (separate(Q, P, 0) !== Q) same = false; }
+    const palOff = build(subject, { mode: 'palette', auto: true, count: 3, minContrast: 0 });
+    check('a minimum of 0 never moves an ink, and holds no letter, in free inks or a palette',
+      same && off.plan.color.contrast.held === 0 && palOff.plan.color.contrast.held === 0 && Math.min(...palOff.plan.color.contrast.inkL) < 20,
+      `fitted palette at 0: inks ${palOff.plan.color.contrast.inkL.map((v) => num(v, 1)).join(' ')} L* from the background`);
+    const big = build(subject, { mode: 'free', auto: true, minContrast: 80 });
+    check('a minimum past the slider\'s 50 (from a file) is capped at 50', big.plan.color.contrast.D === 50 && big.plan.color.contrast.under === 0);
+    const pal = build(subject, { mode: 'palette', auto: true, count: 3, minContrast: 20 });
+    const pinks = pal.plan.color.contrast.inkL;
+    check('fitted palettes keep every ink at least the minimum from the background', pinks.every((v) => v > 19.7), pinks.map((v) => num(v, 1)).join(' '));
+    // your own inks are kept as they are, and the ones under the minimum are reported
+    const mine = build(subject, { mode: 'palette', auto: false, count: 2, paper: '#ffffff', inks: ['#f0f0f0', '#202020'], minContrast: 20 });
+    const mc = mine.plan.color;
+    check('your own inks are not changed; one under the minimum is reported', linearToHex(mc.palette[0]) === '#f0f0f0' && mc.contrast.inkL[0] < 20 && mc.contrast.inkL[1] > 20,
+      `ink L* differences ${mc.contrast.inkL.map((v) => num(v, 1)).join(', ')}`);
   }
 }
