@@ -49,7 +49,7 @@ export function run() {
   check('coverage rises with radius for every character', mono);
   check('the inverse table hits its coverage to one sample', inv < 2 / (128 * 192) + 1e-9, `worst ${inv.toExponential(2)}`);
 
-  // 4. limits at the default poster (A1, 3 mm cells)
+  // 4. limits on an A1 poster of 3 mm cells
   const g = grid({ paper: 'A1', orientation: 'portrait', margin: 0, cellW: 3 });
   const lim = strokeLimits(g, { thinnest: 0.1, thickest: 1.5, gap: 0.2, legibility: 1 });
   const rows = [];

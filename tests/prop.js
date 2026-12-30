@@ -48,7 +48,7 @@ export async function run() {
     wM > wi && wi >= 0.8 - 1e-9 && Math.abs(wSp - 1) < 1e-9 && wI <= 2 + 1e-9, `M ${num(wM, 2)}, I ${num(wI, 2)}, i ${num(wi, 2)}, space ${num(wSp, 2)} units`);
 
   // 2. rows run edge to edge
-  const r = run1({ poster: poster(), text: { text: TEXT, caps: false } });
+  const r = run1({ poster: poster(), text: { text: TEXT, caps: false, fill: 'repeat' } });
   const g = r.g;
   let worst = 0, inside = true;
   for (let row = 0; row < g.rows; row++) {
@@ -60,7 +60,7 @@ export async function run() {
   check('the letters are the text in order', r.chars.slice(0, 20).join('') === TEXT.slice(0, 20));
 
   // 3. word wrapping: rows break between words, never inside one or at a space
-  const rw = run1({ poster: poster({ cellW: 6 }), text: { text: TEXT, caps: true, wrap: true } });
+  const rw = run1({ poster: poster({ cellW: 6 }), text: { text: TEXT, caps: true, wrap: true, fill: 'repeat' } });
   const rowsText = [...Array(rw.g.rows).keys()].map((row) => rw.chars.slice(rw.g.rowStart[row], rw.g.rowStart[row + 1]).join(''));
   const words = TEXT.toUpperCase().split(' ');
   const got = rowsText.join(' ').split(' ').filter((x2) => x2);
@@ -96,7 +96,7 @@ export async function run() {
   }
 
   // 7. color and the text layer
-  const rc = run1({ poster: poster(), text: { text: TEXT, caps: true }, color: { mode: 'palette', auto: true, count: 3 } });
+  const rc = run1({ poster: poster(), text: { text: TEXT, caps: true, fill: 'repeat' }, color: { mode: 'palette', auto: true, count: 3 } });
   check('proportional letters work in color', rc.plan.color && rc.plan.color.cellInk.length === rc.g.n && rc.plan.color.dE < 30, `ΔE ${num(rc.plan.color.dE, 1)}`);
   const pdf = await posterPDF(r.g, makeJobs(r.plan, g, r.chars, r.s.letters, 'pdf').map(traceChunk).map((x) => x.text), { print: { textLayer: true }, chars: r.chars }, null);
   const txt = new TextDecoder('latin1').decode(pdf);
@@ -105,7 +105,7 @@ export async function run() {
   // 7b. switching letter widths or shape replans (the map's size can stay the same)
   {
     const P = new Pipeline(); P.setImage(linearRGB(img));
-    const base = { poster: { paper: 'A4', orientation: 'portrait', margin: 0, cellW: 3, widths: 'mono' }, text: { text: TEXT } };
+    const base = { poster: { paper: 'A4', orientation: 'portrait', margin: 0, cellW: 3, widths: 'mono' }, text: { text: TEXT, fill: 'repeat' } };
     const a = P.run(base);
     const b = P.run({ ...base, poster: { ...base.poster, widths: 'prop' } });
     const c = P.run({ ...base, poster: { ...base.poster, aspect: 1.55 } });

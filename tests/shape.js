@@ -55,7 +55,7 @@ export async function run() {
     const P = new Pipeline();
     const img = makeRGBA(40, 40, (x, y) => { const v = 60 + 3 * x + 2 * y; return [v, v, v]; });
     P.setImage(linearRGB(img));
-    const r = P.run({ poster: poster(a, 16, 5), text: { text: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', caps: true }, image: { smoothing: 0, compress: false } });
+    const r = P.run({ poster: poster(a, 16, 5), text: { text: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', caps: true, fill: 'repeat' }, image: { smoothing: 0, compress: false } });
     const res = makeJobs(r.plan, r.g, r.chars, r.s.letters, 'loops').map(traceChunk);
     let worst = 0, k = 0;
     const cellA = r.g.cw * r.g.ch;

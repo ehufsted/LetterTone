@@ -1,20 +1,9 @@
-// The sample shown on first open: a public-domain image and text, so the
+// The sample shown on first open: an image and a text free to ship, so the
 // first view already shows what the app does.
 
-export const SAMPLE_IMAGE = { name: 'Mona Lisa (Leonardo da Vinci)', url: 'assets/monalisa.jpg' };
+export const SAMPLE_IMAGE = { name: 'Rhinoceros', url: 'assets/rhino.jpg' };
 
-export const SAMPLE_TEXT = `Shall I compare thee to a summer's day?
-Thou art more lovely and more temperate:
-Rough winds do shake the darling buds of May,
-And summer's lease hath all too short a date;
-Sometime too hot the eye of heaven shines,
-And often is his gold complexion dimm'd;
-And every fair from fair sometime declines,
-By chance or nature's changing course untrimm'd;
-But thy eternal summer shall not fade,
-Nor lose possession of that fair thou ow'st;
-Nor shall death brag thou wander'st in his shade,
-When in eternal lines to time thou grow'st:
-So long as men can breathe or eyes can see,
-So long lives this, and this gives life to thee.
-- William Shakespeare, Sonnet 18`;
+export const SAMPLE_NAME = 'Rhinoceros';
+
+export const SAMPLE_TEXT = `RHINOCEROS, the designation for such perissodactyle (odd-toed) ungulate mammals as carry one or more horns on the head, and their extinct relatives (see Perissodactyla). Rhinoceroses are of large size and massive build, but have little intelligence, and are generally timid in disposition, though ferocious when wounded or brought to bay. The African species use the nasal horns as weapons, with which they strike and toss their assailant, but the Asiatic rhinoceroses employ their sharp lower tusks much as does a boar. Rhinoceroses are dull of sight, but their hearing and scent are remarkably acute. They feed on herbage, shrubs and leaves of trees, and, like so many other large animals which inhabit hot countries, sleep the greater part of the day, and are most active in the cool of the evening or even during the night. Some are found in more or less open plains, while others inhabit swampy districts. Members of the group have existed in both east and west hemispheres since the beginning of the Miocene period; but in America they all became extinct before the end of the Pliocene period, and in the Old World their distribution has become greatly restricted. They are, for instance, no longer found in Europe and North Asia, but only in Africa and in portions of the Indian and Indo-Malayan regions. Living rhinoceroses may be arranged in three groups: With a single nasal horn, and very thick skin, which is raised into strong, definitely arranged ridges or folds. In this group there are two well-marked species. The Indian rhinoceros (Rhinoceros unicornis), the largest of the Asiatic forms, is the most widely known, from its being exhibited in zoological gardens. A famous rhinoceros presented to the Zoological Society of London in July 1864 lived till December 1904. This species stands from 5 ft. to 5 ft. 9 in. at the shoulder and is blackish grey in colour; the horn rarely exceeds a foot in length, but one in the British Museum measures 19 in. This species is now only met with in a wild state in the Assam plain, though it formerly had a wider range. The first rhinoceros seen alive in Europe since the time when these animals, in common with nearly all the large remarkable beasts of both Africa and Asia, were exhibited in the Roman shows, was of this species. It was sent from India to Emmanuel, king of Portugal, in 1513; and from a sketch taken in Lisbon, Albert Dürer composed his celebrated but fanciful engraving, which was reproduced in so many old books on natural history. This species chiefly frequents swampy grass jungle and is fond of a mud-bath. According to General A. H. Kinloch, it is hunted by “tracking the animal on a single elephant until he is at last found in his lair, or perhaps standing quite unconscious of danger; or by beating him out of the jungle with a line of elephants, the guns being stationed at the points where he is most likely to break cover. In the latter case it is necessary to have reliable men with the beaters, who can exercise authority and keep them in order, for both mahouts and elephants have the greatest dread of the huge brute, who appears to be much more formidable than he really is.” The Javan rhinoceros (Rhinoceros sondaicus) is distinguished by its smaller size, and a different arrangement of the skin-folds (as may be seen by comparing figs. 1 and 2). The horn in the female is little developed, if not altogether absent. This species has a more extensive geographical range than the last, being found in the Bengal Sundarbans near Calcutta, Burma, the Malay Peninsula, Java, Sumatra and Borneo. The colour is uniform dusky grey. A female obtained in the Sundarbans stood 5 ft. 6 in. high. This species is more an inhabitant of tree-forest than of grass jungle, and its usual habitat appears to be in hilly countries.
+- Encyclopaedia Britannica, 11th edition (1911)`;

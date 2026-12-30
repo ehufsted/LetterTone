@@ -44,8 +44,8 @@ the current mode are hidden.
 
    With your own text: paste it or load a `.txt`.
    - *Fill*: *Repeat* fills the poster. *Fit once* sizes the letters so the
-     text fits exactly once. *Once, cut off* keeps your letter size and offers
-     the size that would fit.
+     text fits exactly once (the default). *Once, cut off* keeps your letter
+     size and offers the size that would fit.
    - *Case*: all capitals or as typed. *Spaces*: a dot that can grow,
      blank, or removed. *Break lines at spaces* moves a word that does not fit
      to the next row (words longer than a row are still broken). *Align* puts
@@ -179,6 +179,6 @@ The checks include:
 
 ## License
 
-GPL-3.0 (see LICENSE). The sample image is Leonardo da Vinci's *Mona Lisa*
-(public domain, from Wikimedia Commons). The sample text is Shakespeare's
-Sonnet 18.
+GPL-3.0 (see LICENSE). The sample rhinoceros photo is the author's own, under the same
+license. The sample text is the start of the article "Rhinoceros" in the
+*Encyclopaedia Britannica*, 11th edition (1911), which is in the public domain.
