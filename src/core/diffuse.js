@@ -13,6 +13,14 @@
 // Floyd-Steinberg; it also serves narrow or wide cells and letters of
 // different widths, where cell-to-cell weights have nothing to attach to.
 // Error passed off either end of a row is lost, as at the grid's edges.
+//
+// What travels is AMOUNTS of ink (coverage times width), measured in
+// reference cells of `ref` map columns: a letter `ref` columns wide that
+// misses by e passes on e; one twice as wide passes on 2e, and a letter
+// that collects an amount E over a stretch twice the reference width takes
+// E / 2 as its change of coverage. On a grid of reference cells this is
+// plain Floyd-Steinberg; with letters of different widths it keeps a wide
+// letter from taking the error of its whole stretch as its own coverage.
 
 /** Floyd-Steinberg's shares. */
 export const FS = { next: 7 / 16, behind: 3 / 16, below: 5 / 16, ahead: 1 / 16 };
@@ -45,8 +53,8 @@ export class RowDiffuser {
    * @param cap       the most a letter passes on, per channel
    * @param w         shares (FS by default)
    */
-  constructor(len, channels = 1, cap = 0.1, w = FS) {
-    this.len = len; this.ch = channels; this.cap = cap; this.w = w;
+  constructor(len, channels = 1, cap = 0.1, w = FS, ref = 6) {
+    this.len = len; this.ch = channels; this.cap = cap; this.w = w; this.ref = ref;
     this.cur = new Float32Array(len * channels);
     this.nxt = new Float32Array(len * channels);
     this.carry = new Float32Array(channels);
@@ -60,7 +68,11 @@ export class RowDiffuser {
     this.ltr = ltr;
   }
 
-  /** The error waiting for a letter over [x0, x1): what the row passed on plus what the row above left there. */
+  /**
+   * The error waiting for a letter over [x0, x1), as a change of its
+   * coverage: what the row passed on plus what the row above left there,
+   * spread over the letter's width.
+   */
   take(x0, x1, out = new Float32Array(this.ch)) {
     for (let k = 0; k < this.ch; k++) out[k] = this.carry[k];
     const a = Math.max(0, Math.floor(x0)), b = Math.min(this.len, Math.ceil(x1));
@@ -69,14 +81,17 @@ export class RowDiffuser {
       if (f <= 0) continue;
       for (let k = 0; k < this.ch; k++) out[k] += this.cur[j * this.ch + k] * f;
     }
+    const widths = (x1 - x0) / this.ref;
+    if (widths > 0) for (let k = 0; k < this.ch; k++) out[k] /= widths;
     return out;
   }
 
-  /** Pass on what a letter over [x0, x1) could not reach (e per channel). */
+  /** Pass on what a letter over [x0, x1) could not reach (e per channel, as coverage). */
   give(x0, x1, e) {
-    const w = this.w, wd = x1 - x0;
+    const w = this.w, wd = x1 - x0, widths = wd / this.ref;
     for (let k = 0; k < this.ch; k++) {
-      const v = Math.max(-this.cap, Math.min(this.cap, e[k]));
+      // the cap is on the letter's coverage; what travels is the amount of ink
+      const v = Math.max(-this.cap, Math.min(this.cap, e[k])) * widths;
       this.carry[k] = v * w.next;
       if (!v) continue;
       this.deposit(x0, x1, v * w.below, k);

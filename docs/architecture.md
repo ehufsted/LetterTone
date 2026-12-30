@@ -124,7 +124,7 @@ A monospaced grid is equal boxes (`monoCells`). The planner, the renderer
 (`cellIndexAt`), export (each traced letter at its box), the color planner
 and the text layer all read boxes, so neither layout needs code of its own.
 
-**Proportional letters** (`poster.widths: 'prop'`, text only):
+**Proportional letters** (`poster.widths: 'prop'`):
 - **Widths.** `glyphSet(set, aspect, true)` (key "1p") gives each letter its
   own width: its strokes plus a side bearing each side, at least a narrowest
   width, centered. Letters drawn wide to fill a monospaced cell (slab-serif
@@ -138,6 +138,21 @@ and the text layer all read boxes, so neither layout needs code of its own.
   by that share, and its radius comes from its coverage of its own natural
   width. It sits centered, with paper either side.
 - **Sizing.** Fit once and Cut search the letter size with the real fill.
+- **Fitted characters** (`chooseRowsProp`) walk each row instead of filling
+  cells. At each position every character that fits is tried at its own
+  width against the patch it would cover:
+  - **tone,** with the error waiting under that width;
+  - **shape, as agreement:** how far the patch's ups and downs lie along the
+    character's pattern, so a flat patch prefers no shape;
+  - **a small charge per letter boundary.**
+
+  The rows are then laid out by `propCells`. Without the agreement measure
+  and the charge, the most uniform narrow marks (| ! :) won every patch. In
+  color, inks are fitted on even boxes one letter wide, and each chosen
+  letter takes the ink of the box under its middle.
+- **Error diffusion amounts.** Error diffusion passes amounts of ink measured
+  in reference cells (`ref` map columns). A letter takes what it collects
+  spread over its own width, so wide and narrow letters weigh error fairly.
 
 ## Fitted characters
 

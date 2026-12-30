@@ -88,7 +88,7 @@ export function monoCells(g) {
  * edge. The grid spans the whole letter area's width.
  * @param rows  per row, the natural widths of its letters
  */
-export function propCells(g, rows) {
+export function propCells(g, rows, { spread = true } = {}) {
   g.prop = true;
   g.rowW = g.area.w;
   g.gx = g.area.x;
@@ -101,7 +101,7 @@ export function propCells(g, rows) {
     g.rowStart[r] = i;
     const row = rows[r] || [];
     const nat = row.reduce((s2, w) => s2 + w, 0);
-    const extra = row.length ? Math.max(0, g.rowW - nat) / row.length : 0;
+    const extra = spread && row.length ? Math.max(0, g.rowW - nat) / row.length : 0;
     let x = 0;
     for (const w of row) { g.cx[i] = x; g.cn[i] = w; g.cwid[i] = w + extra; g.crow[i] = r; x += w + extra; i++; }
   }
@@ -109,6 +109,22 @@ export function propCells(g, rows) {
   // the coverage map: the letter size's pitch, across the whole row
   g.mw = Math.max(1, Math.round(g.rowW / (g.cw / g.mapX)));
   g.mh = g.rows * g.mapY;
+  return g;
+}
+
+/**
+ * A proportional frame without boxes yet: the row width, the left edge and
+ * the coverage map's size, which do not depend on the letters (fitted
+ * characters choose their letters from that map, then propCells lays them out).
+ */
+export function propFrame(g) {
+  g.prop = true;
+  g.rowW = g.area.w;
+  g.gx = g.area.x;
+  g.mw = Math.max(1, Math.round(g.rowW / (g.cw / g.mapX)));
+  g.mh = g.rows * g.mapY;
+  // no boxes yet (the monospaced ones the grid was made with do not apply)
+  g.n = 0; g.rowStart = null; g.cx = g.cwid = g.cn = g.crow = null;
   return g;
 }
 

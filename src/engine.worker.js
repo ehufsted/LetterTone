@@ -19,8 +19,8 @@ import { makeJobs, traceChunk, posterPDF, posterSVG, testStripPDF, backgroundOf 
 import { linearToHex } from './core/color.js';
 import { browserDeflate } from './core/pdf.js';
 import { encodeSRGB } from './core/tone.js';
-import { charsOf, glyphSet } from './core/skeletons.js';
-import { monoCells } from './core/layout.js';
+import { charsOf, glyphSet, glyphWidth } from './core/skeletons.js';
+import { monoCells, propCells, boxSpan } from './core/layout.js';
 import { makePlan, MAP_X, MAP_Y, glyphInfo } from './core/plan.js';
 
 const pipe = new Pipeline();
@@ -142,30 +142,47 @@ async function doExport(msg) {
   post({ type: 'file', id: msg.id, bytes, mime, ext, seconds: (performance.now() - t0) / 1000, curves, cells: r.g.n }, [bytes.buffer]);
 }
 
-/** Every character in rows at five weights, from thinnest to thickest. */
+/**
+ * Every character in rows at five weights, from thinnest to thickest. With
+ * proportional letters, each row of characters at their own widths.
+ */
 function specimen(msg) {
   const r = pipe.run(msg.settings);
-  const set = glyphSet(r.s.letters.set || 1, r.g.aspect);
+  const prop = !!r.g.prop;
+  const set = glyphSet(r.s.letters.set || 1, r.g.aspect, prop);
   const chars = charsOf(set);
   const steps = 5, perRow = 24;
   const lines = Math.ceil(chars.length / perRow);
-  const cols = perRow, rows = lines * steps + (steps - 1);
-  const g = monoCells({ ...r.g, cols, rows, gx: 0, gy: 0, W: cols * r.g.cw, H: rows * r.g.ch, bleed: 0 });
-  const cells = [], C = new Float32Array(cols * g.mapX * rows * g.mapY);
+  const rows = lines * steps + (steps - 1);
+  // a blank row between the weights
+  const lineOf = (row) => row % (lines + 1), blockOf = (row) => Math.floor(row / (lines + 1));
+  const rowChars = (row) => (lineOf(row) < lines ? chars.slice(lineOf(row) * perRow, (lineOf(row) + 1) * perRow) : []);
+  let g, cells;
+  if (prop) {
+    const width = (ch) => glyphWidth(ch, set) * r.g.unit;
+    const rowsW = Array.from({ length: rows }, (_, row) => rowChars(row).map(width));
+    const W = Math.max(...rowsW.map((rw) => rw.reduce((a2, b2) => a2 + b2, 0)));
+    const H = rows * r.g.ch;
+    g = { ...r.g, rows, gy: 0, W, H, bleed: 0, area: { x: 0, y: 0, w: W, h: H } };
+    propCells(g, rowsW, { spread: false });
+    cells = Array.from({ length: rows }, (_, row) => rowChars(row)).flat();
+  } else {
+    g = monoCells({ ...r.g, cols: perRow, rows, gx: 0, gy: 0, W: perRow * r.g.cw, H: rows * r.g.ch, bleed: 0 });
+    cells = [];
+    for (let row = 0; row < rows; row++) { const rc = rowChars(row); for (let c = 0; c < perRow; c++) cells.push(rc[c] ?? ' '); }
+  }
+  // weight: a fraction of the way from each character's own lightest to darkest
   const lim = r.plan.lim;
   const infos = new Map();
   const infoOf = (ch) => { if (!infos.has(ch)) infos.set(ch, glyphInfo(ch, set, lim)); return infos.get(ch); };
-  for (let row = 0; row < rows; row++) {
-    const block = Math.floor(row / (lines + 1)), line = row % (lines + 1);
-    for (let c = 0; c < cols; c++) {
-      const k = line * perRow + c;
-      const ch = line < lines && k < chars.length ? chars[k] : ' ';
-      cells.push(line < lines ? ch : ' ');
-      // weight: a fraction of the way from each character's own lightest to darkest
-      const info = infoOf(ch);
-      const f = block / (steps - 1);
-      const v = line < lines ? info.cMin + f * (info.cMax - info.cMin) : 0;
-      for (let y = 0; y < g.mapY; y++) for (let x = 0; x < g.mapX; x++) C[(row * g.mapY + y) * cols * g.mapX + c * g.mapX + x] = v;
+  const C = new Float32Array(g.mw * g.mh);
+  for (let i = 0; i < g.n; i++) {
+    const row = g.crow[i], f = blockOf(row) / (steps - 1);
+    const info = infoOf(cells[i]);
+    const v = cells[i] === ' ' ? 0 : info.cMin + f * (info.cMax - info.cMin);
+    const [x0, x1] = boxSpan(g, i);
+    for (let y = 0; y < g.mapY; y++) {
+      for (let j = Math.max(0, Math.floor(x0)); j < Math.min(g.mw, Math.ceil(x1)); j++) C[(row * g.mapY + y) * g.mw + j] = v;
     }
   }
   const s = { ...r.s, image: { ...r.s.image, compress: false }, text: { ...r.s.text, spaces: 'blank' }, letters: { ...r.s.letters, vary: 'letter' } };

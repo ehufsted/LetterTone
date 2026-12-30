@@ -4,7 +4,7 @@
 // letter slider does not resample the image.
 
 import { charsOf, glyphSet, glyphWidth } from './core/skeletons.js';
-import { grid, fitCellWidth, normalizeText, fillCells, wrapFits, fillProp, propCells } from './core/layout.js';
+import { grid, fitCellWidth, normalizeText, fillCells, wrapFits, fillProp, propCells, propFrame } from './core/layout.js';
 import { planCrop, coverageMap, colorMaps, autoLevels } from './core/tone.js';
 import { makePlan, MAP_X, MAP_Y } from './core/plan.js';
 import { makeColorPlan } from './core/color.js';
@@ -82,8 +82,8 @@ export class Pipeline {
 
     // fitted characters ignore the text: the plan chooses each cell's character
     const choose = s.text.source === 'choose';
-    // proportional letters (text only: fitted characters stay monospaced)
-    const prop = s.poster.widths === 'prop' && !choose;
+    // proportional letters
+    const prop = s.poster.widths === 'prop';
 
     // the grid; "fit once" sizes the letters to the text
     let g = grid(s.poster, s.print);
@@ -96,12 +96,14 @@ export class Pipeline {
       fitCell = this.fitOnceWidth(norm.text, n0, s, g.area, prop);
     }
     let chars = null, used = 0, total = 0;
-    if (prop) {
+    if (prop && !choose) {
       // rows of letters at their own widths, each spread to the edge
       const widthOf = this.widthsFor(g, s);
       const f = fillProp(norm.text, g.area.w, g.rows, widthOf, s.text.fill, s.text.spaces, !!s.text.wrap);
       propCells(g, f.rows.map((row) => row.map(widthOf)));
       chars = f.rows.flat(); used = f.used; total = f.total;
+    } else if (prop && choose) {
+      propFrame(g);   // the letters, and so the boxes, come from the plan
     } else if (!choose) {
       ({ chars, used, total } = fillCells(norm.text, g.n, s.text.fill, s.text.spaces, g.cols, !!s.text.wrap, s.text.align));
     }
@@ -135,15 +137,18 @@ export class Pipeline {
       this.cache.plan = colorMode ? makeColorPlan(g, chars, this.cache.rgb, s)
         : choose ? makeChooserPlan(g, this.cache.map, s) : makePlan(g, chars, this.cache.map, s);
       this.cache.planKey = planKey;
+      this.cache.planGrid = g;   // fitted proportional letters lay their boxes out on it
       this.timing.plan = performance.now() - t;
     }
+    // a reused plan goes with the grid it was made on (identical, but with its boxes)
+    g = this.cache.planGrid;
     const pxPerCell = Math.min(crop.w * g.cw / g.rowW, crop.h / g.rows);   // per letter width
     if (choose) chars = this.cache.plan.chars;
     return {
       s, g, chars, plan: this.cache.plan,
       info: {
         unsupported: norm.unsupported, textLength: n0, used, total, fitCell,
-        lowRes: this.luma !== WHITE && pxPerCell < 2, pxPerCell, crop, cells: n,
+        lowRes: this.luma !== WHITE && pxPerCell < 2, pxPerCell, crop, cells: g.n,
         chooser: choose ? this.cache.plan.chooser : null,
       },
     };

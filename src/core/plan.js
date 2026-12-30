@@ -139,7 +139,7 @@ export function makePlan(g, chars, C, settings) {
   // leaves every cell at its own clamped tone)
   const diffuse = letters.diffuse !== false;
   const achieved = new Float32Array(n);
-  const dif = new RowDiffuser(mw, 1, ERR_CAP, shares(g.aspect));
+  const dif = new RowDiffuser(mw, 1, ERR_CAP, shares(g.aspect), g.mapX);
   const inc = new Float32Array(1), out = new Float32Array(1);
   for (let r = 0; r < g.rows; r++) {
     const ltr = r % 2 === 0;

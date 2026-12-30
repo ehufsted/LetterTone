@@ -61,23 +61,29 @@ engine.onmessage = async (ev) => {
   if (m.type === 'cancelled') { if (m.id === state.exportId) endExport('Export cancelled.'); return; }
   if (m.type === 'error') {
     console.error(m.message, m.stack);
+    clearTimeout(busyTimer); setBusy(false);
     if (m.id === state.exportId) endExport('Export failed: ' + m.message, true);
     renderBusy = false; loupeBusy = false;
     setStatus('error: ' + m.message, 'bad');
   }
 };
 
-let planTimer = 0;
+let planTimer = 0, busyTimer = 0;
+/** Dim the preview, with a note, while a slow plan runs. */
+function setBusy(on) { $('stage').classList.toggle('busy', on); $('busy').hidden = !on; }
 function replan(delay = 30) {
   clearTimeout(planTimer);
   planTimer = setTimeout(() => {
     planId = nextId();
     setStatus('planning…');
+    clearTimeout(busyTimer);
+    busyTimer = setTimeout(() => setBusy(true), 300);
     engine.postMessage({ type: 'update', id: planId, settings: state.settings });
   }, delay);
 }
 
 function onPlan(m) {
+  clearTimeout(busyTimer); setBusy(false);
   state.sum = m;
   const t = m.target;
   const c = state.targetCanvas || document.createElement('canvas');
@@ -584,7 +590,7 @@ const bindings = [
   bindNumber('margin', 'poster.margin', { min: 0, max: 200 }),
   bindNumber('cellW', 'poster.cellW', { min: 1, max: 40 }),
   bindSeg('widthsSeg', 'widths', 'poster.widths'),
-  bindRange('aspect', 'poster.aspect', { scale: 100, fmt: (v) => `1 : ${(v / 100).toFixed(2)}${v === 150 ? ' (usual)' : ''}` }),
+  bindRange('aspect', 'poster.aspect', { scale: 100, fmt: (v) => `1 : ${+(v / 100).toFixed(2)}` }),
   bindSeg('varySeg', 'vary', 'letters.vary'),
   bindNumber('thinnest', 'letters.thinnest', { min: 0.03, max: 2 }),
   bindNumber('thickest', 'letters.thickest', { min: 0.1, max: 20 }),
@@ -697,7 +703,6 @@ function updateVisibility() {
   $('chooseGroup').hidden = !choose;
   // proportional rows always run edge to edge, so alignment does not apply
   $('alignRow').hidden = !s.text.wrap || s.text.spaces === 'remove' || s.poster.widths === 'prop';
-  $('widthsRow').hidden = choose;   // fitted characters are always monospaced
   $('textGroup').hidden = choose;
   $('weightRow').hidden = !choose;
   $('varyRow').hidden = choose;
@@ -867,7 +872,9 @@ function updateNotes() {
   const nw = m.nDark + m.nLight;
   $('statWarn').textContent = nw ? `${m.nDark.toLocaleString()} too dark, ${m.nLight.toLocaleString()} too light` : 'none';
   $('statWarn').className = nw ? 'warn' : '';
-  $('statTime').textContent = `${Math.round(m.ms)} ms`;
+  // the plan time is worth showing only when planning is slow
+  $('statTimeWrap').hidden = m.ms < 1000;
+  $('statTime').textContent = `${(m.ms / 1000).toFixed(1)} s`;
 
   const ptSize = Math.round(g.ch * 72 / 25.4);
   $('cellUnit').textContent = `× ${g.ch.toFixed(2)} mm`;
@@ -929,7 +936,7 @@ function updateNotes() {
       : mode === 'palette' ? `Every letter is drawn in one of ${m.color.palette.length} inks, chosen per letter with its weight.`
         : 'One ink on one background color; the weight of the letters does the rest.';
     $('colorNote').textContent = `${what} Mean color error from afar: ΔE ${m.color.dE.toFixed(1)} (under about 3 is hard to see). ` +
-      (s.color.auto ? 'Colors are fitted to the image; edit a swatch to set your own.' : 'Using your colors; choose "Fitted to the image" to fit them again.');
+      (s.color.auto ? 'Colors are fitted to the image; edit a swatch to set your own.' : 'Using your colors; choose "Fitted" to fit them again.');
   }
   $('spreadNote').textContent = s.print.spread
     ? `Ink spread ${s.print.spread} mm: every edge is drawn ${s.print.spread} mm inside, so it prints where it should.`
