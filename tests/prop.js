@@ -7,6 +7,9 @@ import { linearRGB } from '../src/core/tone.js';
 import { glyphSet, glyphWidth } from '../src/core/skeletons.js';
 import { makeJobs, traceChunk, fittedArea, posterPDF, testStripPDF } from '../src/core/export.js';
 import { renderKit, renderCoverage } from '../src/core/render.js';
+import { grid, propFrame } from '../src/core/layout.js';
+import { chooserFor, chooseRowsProp } from '../src/core/choose.js';
+import { withDefaults } from '../src/core/project.js';
 
 const poster = (extra = {}) => ({ paper: 'custom', width: 90, height: 60, orientation: 'landscape', margin: 0, cellW: 3, widths: 'prop', ...extra });
 const TEXT = 'Minimal wit, illicit jiggling: MMMM WWWW iiii llll. The quick brown fox jumps over the lazy dog 0123456789!';
@@ -117,7 +120,74 @@ export async function run() {
     check('a proportional poster\'s test strip builds, its ramp in proportional letters', strip.length > 1000);
   }
 
-  // 8. fitted characters stay monospaced
-  const rf = run1({ poster: poster(), text: { source: 'choose' } });
-  check('fitted characters ignore the proportional setting (monospaced)', rf.g.prop === false && rf.chars.length === rf.g.cols * rf.g.rows);
+  // 8. fitted characters, proportional
+  {
+    const rf = run1({ poster: poster(), text: { source: 'choose' } });
+    const gf = rf.g;
+    let worstRow = 0;
+    for (let row = 0; row < gf.rows; row++) {
+      let w = 0;
+      for (let i = gf.rowStart[row]; i < gf.rowStart[row + 1]; i++) w += gf.cwid[i];
+      worstRow = Math.max(worstRow, Math.abs(w - gf.rowW));
+    }
+    const widths = new Set(); for (let i = 0; i < gf.n; i++) widths.add(Math.round(gf.cn[i] * 100));
+    check('fitted proportional letters fill every row to the edge, at one stroke weight, in letters of different widths',
+      gf.prop && worstRow < 1e-6 && rf.chars.length === gf.n && rf.plan.Rv.every((v) => v === Math.fround(rf.plan.chooser.R)) && widths.size > 4,
+      `${gf.rows} rows, ${gf.n} letters, ${widths.size} widths`);
+    let want = 0, got = 0, area = 0;
+    for (let i = 0; i < gf.n; i++) { want += rf.plan.target[i] * gf.cwid[i]; got += rf.plan.achieved[i] * gf.cwid[i]; area += gf.cwid[i]; }
+    check('and keep the image’s tone overall (within 2%)', Math.abs(want - got) / area < 0.02, `${num(got / area, 3)} vs ${num(want / area, 3)}`);
+    const res = makeJobs(rf.plan, gf, rf.chars, rf.s.letters, 'loops').map(traceChunk);
+    let worstE = 0, k = 0;
+    for (const jr of res) for (const f of jr.loops) { worstE = Math.max(worstE, Math.abs(fittedArea(f) / (gf.cwid[k] * gf.ch) - rf.plan.achieved[k])); k++; }
+    check('their exported letters match the plan (within 1% of each box)', worstE < 0.01 && k === gf.n, `worst ${num(worstE * 100, 2)}%`);
+  }
+  {
+    // a character's own pattern painted at the start of a row: matching shapes, that character is chosen
+    const sp = withDefaults({ poster: poster(), text: { source: 'choose', charset: ' ILTMHOX' } });
+    const gp = propFrame(grid(sp.poster, sp.print));
+    const chp = chooserFor(gp, sp);
+    const picks = [];
+    let ok = true;
+    // (not I: a lone stem on white is as much the stem of L, and the wider letter wins the tie)
+    for (const target of chp.cands.list.filter((c) => c.ch && c.ch !== 'I' && c.nx === Math.round(c.w / (gp.rowW / gp.mw)))) {
+      const C = new Float32Array(gp.mw * gp.mh);
+      for (let y = 0; y < gp.mapY; y++) for (let x = 0; x < target.nx; x++) C[y * gp.mw + x] = target.pat[y * target.nx + x];
+      const first = chooseRowsProp(gp, C, chp.cands, { shape: 1, diffuse: false })[0][0];
+      picks.push(`${target.ch}->${first}`);
+      if (first !== target.ch) ok = false;
+    }
+    check('matching shapes, a row that starts drawn like L, T, H, O or X starts with that very character', ok && picks.length >= 4, picks.join(' '));
+  }
+  {
+    // the test print of a fitted proportional poster: its ramp is proportional
+    // fitted letters across the ramp's own width, darker step by step
+    const rf2 = run1({ poster: poster(), text: { source: 'choose' } });
+    let rampPlan = null;
+    const strip = await testStripPDF(rf2, async (jobs) => {
+      if (!rampPlan && jobs.length && jobs[0].cells.length) rampPlan = jobs;
+      return jobs.map(traceChunk);
+    }, null, {});
+    const txt = new TextDecoder('latin1').decode(strip);
+    check('a fitted proportional poster\'s test print builds, with letters in all 11 ramp steps',
+      strip.length > 1000 && [...Array(11).keys()].every((k2) => txt.includes(`/R${k2} `)), `${strip.length} bytes`);
+    // auto weight works on the proportional map: darker images still get heavier strokes
+    const shade = (v) => makeRGBA(60, 40, (x, y) => { const t2 = Math.max(0, Math.min(255, v + 40 * Math.sin(x / 5 + y / 7))); return [t2, t2, t2]; });
+    const aw = (v) => { const P = new Pipeline(); P.setImage(linearRGB(shade(v))); return P.autoWeight({ poster: poster(), text: { source: 'choose' } }); };
+    const wl = aw(215), wd = aw(70);
+    check('auto weight with fitted proportional letters: a dark image gets a heavier stroke than a light one', wd.weight > wl.weight, `light ${wl.weight} mm, dark ${wd.weight} mm`);
+  }
+  {
+    const fc = run1({ poster: poster(), text: { source: 'choose' }, color: { mode: 'free', auto: true } });
+    const fp = run1({ poster: poster(), text: { source: 'choose' }, color: { mode: 'palette', auto: true, count: 3 } });
+    check('fitted proportional letters work in color, with free inks and with a palette',
+      fc.g.prop && fc.plan.color.inks.length === 3 * fc.g.n && fp.plan.color.cellInk.length === fp.g.n && fp.plan.color.cellInk.every((k2) => k2 >= 0 && k2 < 3),
+      `free ΔE ${num(fc.plan.color.dE, 1)}, palette ΔE ${num(fp.plan.color.dE, 1)}`);
+  }
+}
+
+/** The box at x (mm) in a row, by scanning. */
+function cellIndexAtX(g, row, x) {
+  for (let i = g.rowStart[row]; i < g.rowStart[row + 1]; i++) if (g.cx[i] <= x && x < g.cx[i] + g.cwid[i]) return i;
+  return -1;
 }

@@ -16,7 +16,7 @@ import { template, geometry } from './glyphs.js';
 import { traceCell, exportRes, loopArea } from './trace.js';
 import { fitLoop, flattenFitted } from './fit.js';
 import { PdfDoc, PT_PER_MM, fmt, pdfString } from './pdf.js';
-import { PAPERS, CELL_ASPECT, monoCells } from './layout.js';
+import { PAPERS, CELL_ASPECT, monoCells, propFrame } from './layout.js';
 import { glyphSet, glyphWidth } from './skeletons.js';
 import { makePlan } from './plan.js';
 import { APP_VERSION } from './project.js';
@@ -319,11 +319,12 @@ export async function testStripPDF(result, trace, deflate, { paper = 'A4', name 
   const rampTop = cropTop + nr * g.ch + 9;
   const steps = 11, blockW = usable / steps;
   const bc = Math.max(1, Math.floor((blockW - 2) / g.cw)), br = Math.max(1, Math.min(3, Math.floor(18 / g.ch)));
-  const rg = monoCells({ ...g, cols: bc * steps, rows: br, gx: 0, gy: 0 });
+  const rg = monoCells({ ...g, cols: bc * steps, rows: br, gx: 0, gy: 0,
+    area: { x: 0, y: 0, w: bc * steps * g.cw, h: br * g.ch } });
   const rampChars = [];
   const textChars = chars.filter((ch) => ch !== ' ');
   for (let i = 0; i < rg.cols * rg.rows; i++) rampChars.push(textChars.length ? textChars[i % textChars.length] : 'A');
-  if (g.prop) {
+  if (g.prop && s.text.source !== 'choose') {
     // a proportional poster's ramp uses its letters: each at its natural
     // width, centered in its ramp box, as letters sit in the poster's boxes
     rg.prop = true;
@@ -336,6 +337,10 @@ export async function testStripPDF(result, trace, deflate, { paper = 'A4', name 
   // fitted characters: the ramp is drawn as the poster is, one weight with
   // characters chosen for each step; otherwise the text's letters, thicker per step
   const fitted = s.text.source === 'choose';
+  // fitted proportional: the chooser lays the ramp's rows out across the
+  // ramp's own width (its area); each block takes the letters whose middle
+  // falls in it
+  if (fitted && g.prop) propFrame(rg);
   const rplan = fitted
     ? makeChooserPlan(rg, C, { ...s, image: { ...s.image, compress: false } })
     : makePlan(rg, rampChars, C, { ...s, image: { ...s.image, compress: false }, letters: { ...s.letters, vary: 'letter' } });

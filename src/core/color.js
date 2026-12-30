@@ -29,10 +29,10 @@
 
 import { makePlan, glyphInfo, strokeLimits, MAP_X, MAP_Y } from './plan.js';
 import { encodeSRGB } from './tone.js';
-import { chooserFor, chooseChars, uniformPlan } from './choose.js';
+import { chooserFor, chooseChars, chooseProp, uniformPlan } from './choose.js';
 import { RowDiffuser, shares } from './diffuse.js';
 import { glyphSet } from './skeletons.js';
-import { boxMean, boxSpan, cellIndexAt } from './layout.js';
+import { boxMean, boxSpan, cellIndexAt, propCells } from './layout.js';
 
 const CHARGE = 4;          // ΔE per unit of mean coverage, in the background search
 const ERR_CAP = 0.15;      // largest color error a cell passes on, per channel
@@ -234,8 +234,15 @@ function extremes(T, idx) {
  */
 export function makeColorPlan(g, chars, maps, s) {
   const col = s.color;
-  const n = g.n, mw = g.mw, mh = g.mh;
-  const T = cellTargets(maps, g);
+  const mw = g.mw, mh = g.mh;
+  // fitted proportional letters have no boxes until they are chosen: the
+  // colors are fitted on even boxes about one letter wide (gf), and each
+  // chosen letter later takes the ink of the box under its middle
+  const gf = !chars && g.prop && !g.n
+    ? propCells({ ...g }, Array.from({ length: g.rows }, () => new Array(Math.max(1, Math.floor(g.rowW / g.cw))).fill(g.cw)))
+    : g;
+  let n = gf.n;
+  let T = cellTargets(maps, gf);
   // fitted characters (chars null): every cell can reach what the whole set reaches
   const ch = chars ? null : chooserFor(g, s);
   const reach = ch
@@ -271,16 +278,16 @@ export function makeColorPlan(g, chars, maps, s) {
   }
 
   // per-cell ink choice for palette modes, with color error diffusion
-  const cellInk = palMode ? new Int8Array(n) : null;
+  let cellInk = palMode ? new Int8Array(n) : null;
   if (palMode) {
-    const dif = new RowDiffuser(mw, 3, ERR_CAP, shares(g.aspect)), inc = new Float32Array(3);
+    const dif = new RowDiffuser(mw, 3, ERR_CAP, shares(g.aspect), g.mapX), inc = new Float32Array(3);
     for (let r = 0; r < g.rows; r++) {
       const ltr = r % 2 === 0;
       dif.startRow(ltr);
-      const s0 = g.rowStart[r], s1 = g.rowStart[r + 1];
+      const s0 = gf.rowStart[r], s1 = gf.rowStart[r + 1];
       for (let q = 0; q < s1 - s0; q++) {
         const i = ltr ? s0 + q : s1 - 1 - q;
-        const [x0, x1] = boxSpan(g, i);
+        const [x0, x1] = boxSpan(gf, i);
         if (diffuse) dif.take(x0, x1, inc); else inc.fill(0);
         const t = [0, 1, 2].map((k) => T[3 * i + k] + inc[k]);
         const lo = reach.cMin[i], hi = reach.cMax[i];
@@ -306,8 +313,8 @@ export function makeColorPlan(g, chars, maps, s) {
   if (palMode) {
     for (let r = 0; r < g.rows; r++) {
       for (let x = 0; x < mw; x++) {
-        const i = cellIndexAt(g, r, (x + 0.5) * g.rowW / mw);
-        colBox[r * mw + x] = i < 0 ? (x < mw / 2 ? g.rowStart[r] : g.rowStart[r + 1] - 1) : i;
+        const i = cellIndexAt(gf, r, (x + 0.5) * gf.rowW / mw);
+        colBox[r * mw + x] = i < 0 ? (x < mw / 2 ? gf.rowStart[r] : gf.rowStart[r + 1] - 1) : i;
       }
     }
   }
@@ -324,8 +331,18 @@ export function makeColorPlan(g, chars, maps, s) {
     }
   }
   const plan = ch
-    ? uniformPlan(g, chooseChars(g, C, ch.cands, ch), C, s, ch)
+    ? uniformPlan(g, g.prop ? chooseProp(g, C, ch) : chooseChars(g, C, ch.cands, ch), C, s, ch)
     : makePlan(g, chars, C, { ...s, image: { ...s.image, compress: false } });
+  if (gf !== g) {
+    // the letters' own boxes: their targets, and each its fitting box's ink
+    n = g.n;
+    T = cellTargets(maps, g);
+    if (palMode) {
+      const own = new Int8Array(n);
+      for (let i = 0; i < n; i++) { const j = cellIndexAt(gf, g.crow[i], g.cx[i] + g.cwid[i] / 2); own[i] = cellInk[j < 0 ? 0 : j]; }
+      cellInk = own;
+    }
+  }
 
   // inks per cell
   const inks = new Float32Array(3 * n);
@@ -337,7 +354,7 @@ export function makeColorPlan(g, chars, maps, s) {
       dE += deltaE(mixOf(P, Q, plan.achieved[i]), tOf(T, i));
     }
   } else {
-    const dif = new RowDiffuser(mw, 3, ERR_CAP, shares(g.aspect)), inc = new Float32Array(3);
+    const dif = new RowDiffuser(mw, 3, ERR_CAP, shares(g.aspect), g.mapX), inc = new Float32Array(3);
     for (let r = 0; r < g.rows; r++) {
       const ltr = r % 2 === 0;
       dif.startRow(ltr);

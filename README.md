@@ -31,7 +31,7 @@ the current mode are hidden.
    letters cannot follow. *Saturation* (color modes only) makes colors stronger
    or grayer at the same lightness. *Fit tones* compresses the image into the range most
    of the text's letters can reach.
-2. **Text.** *Letters from*: *My text*, or *Fitted to the image*. Fitted
+2. **Text.** *Letters from*: *My text*, or *Fitted* (to the image). Fitted
    characters ignore the text: every letter is drawn at one *Stroke weight*
    (under Letters; *Auto* picks the weight that loses the least of the
    image's tones, never leaving out more than half the characters), and for each cell the program picks, from the
@@ -59,18 +59,22 @@ the current mode are hidden.
    - Accents are dropped and curly quotes made plain. Anything else the
      letters do not include is listed, and you can skip or replace it.
 3. **Poster.** A and US paper sizes or custom, orientation, margins, and the
-   letter size (a cell's width). *Letter widths*: *Monospaced* (every letter
-   one cell) or *Proportional* (I narrow, M wide, as in normal type), with
-   each row's spare width spread between its letters so rows run edge to
-   edge. Fitted characters are always monospaced. *Letter shape* sets the cell's height to its
-   width, from 1 : 1 (wide letters) through the usual 1 : 1.5 to 1 : 2.5
-   (condensed letters, more to a row); letters stretch with the cell and
-   their strokes stay round. *Match the
-   image's shape* makes a custom size with the image's proportions, as wide as
-   the paper was, so nothing is cropped.
+   letter size (a cell's width). *Match the image's shape* makes a custom
+   size with the image's proportions, as wide as the paper was, so nothing is
+   cropped.
 4. **Letters.**
-   - *Varies within letters* lets one letter be thick at one end and thin at
+   - *Letter widths*: *Monospaced* (every letter one cell) or *Proportional*
+     (I narrow, M wide, as in normal type), with each row's spare width
+     spread between its letters so rows run edge to edge. Fitted characters
+     work either way: proportional, each row is walked letter by letter, each
+     character tried at its own width.
+   - *Letter shape* sets a letter's height to its width, from 1 : 1 (wide
+     letters) through the usual 1 : 1.5 to 1 : 2.5 (condensed letters, more to
+     a row); letters stretch with the cell and their strokes stay round.
+   - *Within letters* lets one letter be thick at one end and thin at
      the other; *Per letter* (the default) gives each letter one weight.
+   - *Thickest stroke* caps how heavy any letter may get (not used by fitted
+     characters, which have one stroke weight).
    - *Legibility limit* at 100% keeps every space inside a letter, and
      between letters, at least the smallest gap (see Export). Below 100% letters stay
      lighter and more open; above it, darks get darker and letters close up.
@@ -78,7 +82,8 @@ the current mode are hidden.
      the letters around it, so areas keep their overall tone or color. Off,
      each letter just takes the nearest tone it can reach: a calmer, more even
      texture, but tones beyond the letters' reach are lost.
-   - *Show every letter at five weights* opens the *Letters* view.
+   - *Show every letter at five weights* opens the *Specimen* view (proportional
+     letters at their own widths when they are on).
 5. **Color.** *Ink* is one of:
    - *Black on white*, the default.
    - *Letters in color*: one background color, and every letter in its own
@@ -88,7 +93,7 @@ the current mode are hidden.
    - *Duotone*: one ink on one background color. *White on black* sets a
      white-ink duotone on black.
 
-   *Colors* are either *Fitted to the image* (background and inks chosen for
+   *Colors* are either *Fitted* (background and inks chosen for
    the least color error) or *My own*. Editing any swatch switches to your own
    colors, starting from the fitted ones. The note gives the mean color error
    from afar (ΔE; under about 3 is hard to see). Dark images get dark
@@ -102,7 +107,7 @@ the current mode are hidden.
      - PNG: for screens, at 72–300 dpi.
 
    *Printer limits and test print* (folded away) holds what your printer can
-   hold: *Thinnest stroke*, *Smallest gap*, and *Thickest stroke*.
+   hold: *Thinnest stroke* and *Smallest gap*.
    - *Print test…* makes one A4 or Letter page at true size: a crop of the
      poster, a gray ramp drawn in letters, a ladder of fine lines and gaps,
      and a 100 mm ruler. Choose the widest gap that closed up under *Widest
@@ -110,7 +115,8 @@ the current mode are hidden.
      spread).
 
 **Preview.**
-- *Fit* and *100%* (actual print size); drag to pan, scroll to zoom.
+- *Fit* and *100%* (actual print size); drag to pan, scroll to zoom. While a
+  slow plan runs, the preview dims with a note.
 - *Loupe* shows the area under the pointer at actual size.
 - *Squint* blurs the view to a chosen viewing distance.
 - *Compare* shows the image the letters aim for, side by side or behind a

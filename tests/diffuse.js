@@ -29,7 +29,7 @@ function fsGrid(target, cols, rows, lo, hi, cap) {
 
 /** The same through RowDiffuser, cells `w` map columns wide. */
 function viaRows(target, cols, rows, lo, hi, cap, w = 6) {
-  const out = new Float32Array(cols * rows), d = new RowDiffuser(cols * w, 1, cap), inc = new Float32Array(1), e = new Float32Array(1);
+  const out = new Float32Array(cols * rows), d = new RowDiffuser(cols * w, 1, cap, FS, w), inc = new Float32Array(1), e = new Float32Array(1);
   for (let r = 0; r < rows; r++) {
     const ltr = r % 2 === 0;
     d.startRow(ltr);
