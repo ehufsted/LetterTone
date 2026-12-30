@@ -4,7 +4,6 @@ import { section, check, num, makeRGBA, mkRand } from './runner.js';
 import { linearLuma, resample, coverageMap, planCrop, toneCurve, encodeSRGB } from '../src/core/tone.js';
 import { grid, fitCellWidth, normalizeText, fillCells, paperSize } from '../src/core/layout.js';
 import { charsOf } from '../src/core/skeletons.js';
-import { makePlan, MAP_X, MAP_Y } from '../src/core/plan.js';
 import { fitLoop, flattenFitted } from '../src/core/fit.js';
 import { serialize, parse, withDefaults, FORMAT_VERSION } from '../src/core/project.js';
 import { Pipeline } from '../src/pipeline.js';
@@ -144,7 +143,11 @@ export function run() {
     }
     const cache1 = P.run(s), cache2 = P.run(s);
     check('an unchanged run reuses the cached plan', cache1.plan === cache2.plan);
-    void MAP_X; void MAP_Y; void makePlan;
+    // settings a mode does not read must not make a new plan
+    const heavier = P.run({ ...s, letters: { ...s.letters, weight: 1.2 } });
+    const fitted = { ...s, text: { ...s.text, source: 'choose' } };
+    const f1 = P.run(fitted), f2 = P.run({ ...fitted, text: { ...fitted.text, text: 'SOMETHING ELSE' } });
+    check('the stroke weight does not replan your text, nor the text fitted characters', heavier.plan === cache2.plan && f1.plan === f2.plan);
   }
 
   section('core.fit', 'Fitted curves stay within the tolerance of the traced points.');

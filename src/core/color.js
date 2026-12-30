@@ -27,7 +27,7 @@
 // Inks are then solved (free) or assigned (palette) per cell, with the color
 // left over passed to neighbors (vector error diffusion).
 
-import { makePlan, glyphInfo, strokeLimits, MAP_X, MAP_Y } from './plan.js';
+import { makePlan, glyphInfo, strokeLimits } from './plan.js';
 import { encodeSRGB } from './tone.js';
 import { chooserFor, chooseChars, chooseProp, uniformPlan } from './choose.js';
 import { RowDiffuser, shares } from './diffuse.js';

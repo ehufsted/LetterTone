@@ -9,14 +9,15 @@
 //
 // The outlines are written ONCE, in mm with y down, into a form XObject; its
 // matrix maps mm to points. The poster page draws it once; tiled pages each
-// draw it clipped and shifted. Only filled shapes in 100% black (DeviceCMYK
-// 0 0 0 1), no strokes, no grays, no embedded fonts.
+// draw it clipped and shifted. Only filled shapes, no strokes, no embedded
+// fonts: in black, 100% black only (DeviceCMYK 0 0 0 1, no grays); in color,
+// the background as one rectangle and each letter in its own sRGB fill.
 
 import { template, geometry } from './glyphs.js';
 import { traceCell, exportRes, loopArea } from './trace.js';
 import { fitLoop, flattenFitted } from './fit.js';
 import { PdfDoc, PT_PER_MM, fmt, pdfString } from './pdf.js';
-import { PAPERS, CELL_ASPECT, monoCells, propFrame } from './layout.js';
+import { PAPERS, monoCells, propFrame } from './layout.js';
 import { glyphSet, glyphWidth } from './skeletons.js';
 import { makePlan } from './plan.js';
 import { APP_VERSION } from './project.js';
@@ -29,6 +30,16 @@ export const FIT_TOL = 0.01;
 /** Gaps on the test strip's ladder, mm. */
 export const GAP_LADDER = [0.05, 0.08, 0.1, 0.12, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5];
 const LINE_LADDER = [0.05, 0.08, 0.1, 0.12, 0.15, 0.2, 0.3];
+/** The largest PNG, in pixels: its canvas alone takes 4 bytes a pixel, and
+ *  browsers refuse canvases much past a quarter of a billion pixels. */
+export const PNG_MAX_PX = 100e6;
+
+/** A PNG's size in pixels at `dpi` for a poster W x H mm, and the highest whole dpi under PNG_MAX_PX. */
+export function pngSize(W, H, dpi) {
+  const mpp = 25.4 / dpi;
+  const w = Math.round(W / mpp), h = Math.round(H / mpp);
+  return { w, h, ok: w * h <= PNG_MAX_PX, maxDpi: Math.floor(25.4 * Math.sqrt(PNG_MAX_PX / (W * H))) };
+}
 
 /**
  * Trace the cells of one job.
@@ -404,5 +415,3 @@ export function fittedArea(fitted) {
   for (const v of areas) a += Math.sign(v) === Math.sign(big) ? Math.abs(v) : -Math.abs(v);
   return a;
 }
-
-export { CELL_ASPECT };

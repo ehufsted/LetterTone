@@ -191,7 +191,10 @@ export function chooseRowsProp(g, C, cands, { shape = 0.5, diffuse = true, varie
           for (let j = 0; j < t.length; j++) mean += t[j];
           mean /= t.length;
           const e = diffuse ? dif.take(a, b, inc)[0] : 0;
-          pw = { a, b, t, mean, e };
+          // variety: the letter of the row above over this width's middle
+          let up = null;
+          if (charge) { const mid = ltr ? x + cand.w / 2 : x - cand.w / 2; up = above.find((u) => u[0] <= mid && mid < u[1]) || null; }
+          pw = { a, b, t, mean, e, up: up && up[2] };
           byWidth.set(key, pw);
         }
         const want = pw.mean + pw.e, md = cand.cov - want;
@@ -216,9 +219,7 @@ export function chooseRowsProp(g, C, cands, { shape = 0.5, diffuse = true, varie
         score += BOUNDARY * refW / cand.w;
         if (charge && cand.ch !== null) {
           if (cand.ch === beside) score += charge;
-          const mid = (ltr ? x + cand.w / 2 : x - cand.w / 2);
-          const up = above.find((u) => u[0] <= mid && mid < u[1]);
-          if (up && up[2] === cand.ch) score += charge;
+          if (pw.up === cand.ch) score += charge;
         }
         if (score < best) { best = score; bk = k; bspan = pw; bwant = want; }
       }
