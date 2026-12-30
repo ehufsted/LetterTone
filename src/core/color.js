@@ -71,6 +71,63 @@ export function aNeed(T, P) {
 /** The ink that, at coverage a on P, comes closest to T (clamped to gamut). */
 export const solveInk = (T, P, a) => [0, 1, 2].map((k) => clamp01((T[k] - (1 - a) * P[k]) / Math.max(1e-6, a)));
 export const mixOf = (P, Q, a) => [0, 1, 2].map((k) => (1 - a) * P[k] + a * Q[k]);
+// ---------- minimum contrast ----------
+//
+// A letter must stand apart from the background up close, not only mix to
+// the image from afar. Thin strokes are told apart by lightness far more than
+// by hue, so the contrast is measured as the L* difference between ink and
+// background. An ink closer than the minimum D is moved toward black or white
+// (a mix with it, so it stays in gamut; toward black it keeps its hue, toward
+// white it also pales) until it is D away: on its own side of the background
+// if that side has room, else on the other. The letter then misses its patch
+// a little; error diffusion passes that on.
+
+/** The largest minimum contrast: up to 50, every background has room on one side. */
+export const MAX_CONTRAST = 50;
+
+const lumOf = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+const lstar = (Y) => 116 * fLab(Math.max(0, Math.min(1, Y))) - 16;
+const yOfL = (L) => { const f = (L + 16) / 116; return f > 6 / 29 ? f * f * f : (L / (24389 / 27)); };
+
+/**
+ * The luminances an ink must stay outside to be at least D (L*) from
+ * background P: L* rises with luminance, so |L*(ink) - L*(P)| < D exactly
+ * when lo < Y(ink) < hi.
+ */
+function tooCloseBand(P, D) {
+  const lp = lstar(lumOf(P));
+  return { lo: yOfL(lp - D), hi: yOfL(lp + D) };
+}
+
+/**
+ * Whether solveInk(T, P, a) would come closer than the band allows. Allocates
+ * nothing and takes no roots: the coverage map asks this of every sample, and
+ * only the few that are too close need separate().
+ */
+function tooClose(T, P, a, band) {
+  const ad = Math.max(1e-6, a), b = 1 - a;
+  const Y = 0.2126 * clamp01((T[0] - b * P[0]) / ad) + 0.7152 * clamp01((T[1] - b * P[1]) / ad) + 0.0722 * clamp01((T[2] - b * P[2]) / ad);
+  return Y > band.lo && Y < band.hi;
+}
+
+/**
+ * Ink Q moved to at least D (L*) from background P. When Q is already far
+ * enough it returns Q itself, the same array: callers test `!== Q` to learn
+ * whether the ink moved.
+ */
+export function separate(Q, P, D) {
+  if (!(D > 0)) return Q;
+  const lp = lstar(lumOf(P)), lq = lstar(lumOf(Q));
+  if (Math.abs(lq - lp) >= D) return Q;
+  // its own side if it has one and there is room there; else the side with room
+  let side = Math.abs(lq - lp) > 1e-3 ? Math.sign(lq - lp) : (lp > 50 ? -1 : 1);
+  if (lp + side * D > 100 || lp + side * D < 0) side = -side;
+  const Lt = Math.max(0, Math.min(100, lp + side * D));
+  const E = side > 0 ? 1 : 0, Yq = lumOf(Q), Yt = yOfL(Lt);
+  const t = Math.abs(E - Yq) > 1e-9 ? Math.max(0, Math.min(1, (Yt - Yq) / (E - Yq))) : 0;
+  return [0, 1, 2].map((k) => Q[k] + t * (E - Q[k]));
+}
+
 /** Coverage of ink Q on P that comes closest to T (least squares, unclamped). */
 function project(T, P, Q) {
   let num = 0, den = 0;
@@ -110,24 +167,30 @@ const tOf = (T, i) => [T[3 * i], T[3 * i + 1], T[3 * i + 2]];
 // ---------- fitting ----------
 
 /** Mean cost of background P over cells idx, free inks. */
-function backgroundCost(P, T, reach, idx) {
+function backgroundCost(P, T, reach, idx, D = 0) {
   let tot = 0;
+  const band = D > 0 ? tooCloseBand(P, D) : null;
   for (const i of idx) {
     const t = tOf(T, i), lo = reach.cMin[i], hi = reach.cMax[i];
     if (hi <= 0) { tot += deltaE(P, t); continue; }   // blank cell: paper only
     let a = Math.max(aNeed(t, P), lo);
-    if (a > hi) { a = hi; tot += deltaE(mixOf(P, solveInk(t, P, a), a), t); }
+    const over = a > hi;
+    if (over) a = hi;
+    const close = D > 0 && tooClose(t, P, a, band);
+    const Q = over || close ? solveInk(t, P, a) : null, Q2 = Q && separate(Q, P, D);
+    if (Q2 !== Q) a = Math.min(hi, Math.max(lo, project(t, P, Q2)));   // the ink moved: its best coverage
+    if (over || Q2 !== Q) tot += deltaE(mixOf(P, Q2, a), t);
     tot += CHARGE * a;
   }
   return tot / idx.length;
 }
 
 /** The background that lets free inks reproduce the image best: a coarse grid, then refined. */
-export function bestBackground(T, reach, idx) {
+export function bestBackground(T, reach, idx, D = 0) {
   const sv = (v) => lin(Math.max(0, Math.min(255, v)) / 255);
   let best = null, bestCost = Infinity, bestS = null;
   for (let r = 0; r <= 255; r += 51) for (let g = 0; g <= 255; g += 51) for (let b = 0; b <= 255; b += 51) {
-    const s = [r, g, b], P = s.map(sv), c = backgroundCost(P, T, reach, idx);
+    const s = [r, g, b], P = s.map(sv), c = backgroundCost(P, T, reach, idx, D);
     if (c < bestCost) { bestCost = c; best = P; bestS = s; }
   }
   for (let step = 24; step >= 3; step /= 2) {
@@ -136,7 +199,7 @@ export function bestBackground(T, reach, idx) {
       improved = false;
       for (let k = 0; k < 3; k++) for (const d of [-step, step]) {
         const s = bestS.slice(); s[k] = Math.max(0, Math.min(255, s[k] + d));
-        const P = s.map(sv), c = backgroundCost(P, T, reach, idx);
+        const P = s.map(sv), c = backgroundCost(P, T, reach, idx, D);
         if (c < bestCost - 1e-9) { bestCost = c; best = P; bestS = s; improved = true; }
       }
     }
@@ -148,7 +211,7 @@ export function bestBackground(T, reach, idx) {
  * Fit N inks (and the background unless it is fixed) to the cells idx.
  * @returns {{P, inks: number[][]}}
  */
-export function fitPalette(T, reach, idx, N, P0, fixP, seed = null) {
+export function fitPalette(T, reach, idx, N, P0, fixP, seed = null, D = 0) {
   let P = P0.slice();
   // start: the ideal free ink of every sample cell, spread by farthest-point picks in Lab
   const ideal = [], labs = [];
@@ -196,6 +259,8 @@ export function fitPalette(T, reach, idx, N, P0, fixP, seed = null) {
     }
     inks = inks.map((Q, k) => (den[k] > 1e-9 ? num[k].map((v) => clamp01(v / den[k])) : Q));
     if (!fixP && pd > 1e-9) P = pn.map((v) => clamp01(v / pd));
+    // no ink closer to the background than the minimum contrast
+    inks = inks.map((Q) => separate(Q, P, D));
   }
   // darkest-to-lightest order, so the list reads predictably
   inks.sort((p, q) => lab(...p)[0] - lab(...q)[0]);
@@ -252,6 +317,9 @@ export function makeColorPlan(g, chars, maps, s) {
   const palMode = col.mode === 'palette' || col.mode === 'duotone';
   const diffuse = s.letters.diffuse !== false;   // off: no color error passes between letters
   const N = col.mode === 'duotone' ? 1 : Math.max(2, Math.min(8, Math.round(col.count) || 4));  // a count from a file may not be whole
+  // the least L* difference between a letter's ink and the background (0: none)
+  // (capped where the slider stops: past it some backgrounds have room on neither side)
+  const D = Math.min(MAX_CONTRAST, Math.max(0, +col.minContrast || 0));
 
   let P, palette = null;
   if (!col.auto) {
@@ -261,7 +329,7 @@ export function makeColorPlan(g, chars, maps, s) {
       while (palette.length < N) palette.push([0, 0, 0]);
     }
   } else {
-    P = bestBackground(T, reach, idx).P;
+    P = bestBackground(T, reach, idx, D).P;
     if (palMode) {
       // several starts (k-means finds local optima): from the best free
       // background, and from the image's darkest and lightest colors either way round
@@ -270,7 +338,7 @@ export function makeColorPlan(g, chars, maps, s) {
       starts.push([ext.dark, [ext.light]], [ext.light, [ext.dark]]);
       let best = Infinity;
       for (const [P0, seed] of starts) {
-        const fit = fitPalette(T, reach, idx, N, P0, false, seed);
+        const fit = fitPalette(T, reach, idx, N, P0, false, seed, D);
         const cost = paletteCost(T, reach, idx, fit.P, fit.inks);
         if (cost < best) { best = cost; P = fit.P; palette = fit.inks; }
       }
@@ -308,6 +376,7 @@ export function makeColorPlan(g, chars, maps, s) {
 
   // the coverage map each sample needs
   const C = new Float32Array(mw * mh);
+  const band = D > 0 ? tooCloseBand(P, D) : null;   // the luminances too close to the background
   // for palettes, the box each map column of each row falls in
   const colBox = palMode ? new Int32Array(g.rows * mw) : null;
   if (palMode) {
@@ -326,7 +395,13 @@ export function makeColorPlan(g, chars, maps, s) {
         const i = colBox[r * mw + x];
         C[k] = clamp01(project(t, P, palette[cellInk[i]]));
       } else {
-        C[k] = clamp01(aNeed(t, P));
+        let a = clamp01(aNeed(t, P));
+        if (D > 0 && tooClose(t, P, a, band)) {
+          // the coverage that fits best with the ink moved apart from the background
+          const Q = solveInk(t, P, a), Q2 = separate(Q, P, D);
+          if (Q2 !== Q) a = clamp01(project(t, P, Q2));
+        }
+        C[k] = a;
       }
     }
   }
@@ -365,7 +440,7 @@ export function makeColorPlan(g, chars, maps, s) {
         if (diffuse) dif.take(x0, x1, inc); else inc.fill(0);
         const t = [0, 1, 2].map((k) => T[3 * i + k] + inc[k]);
         const a = plan.achieved[i];
-        const Q = a > 1e-6 ? solveInk(t, P, a) : P;
+        const Q = a > 1e-6 ? separate(solveInk(t, P, a), P, D) : P;
         inks.set(Q, 3 * i);
         const m = mixOf(P, Q, a);
         dE += deltaE(m, tOf(T, i));
@@ -373,7 +448,19 @@ export function makeColorPlan(g, chars, maps, s) {
       }
     }
   }
-  plan.color = { mode: col.mode, paper: P, inks, palette, cellInk, dE: dE / n };
+  // contrast: letters held at the minimum (or, with your own inks, under it),
+  // and each palette ink's lightness difference from the background
+  const lp = lstar(lumOf(P));
+  let letters = 0, held = 0, under = 0;
+  for (let i = 0; i < n; i++) {
+    if (plan.glyphs[plan.cellGlyph[i]].empty || plan.achieved[i] <= 1e-6) continue;
+    const dl = Math.abs(lstar(lumOf([inks[3 * i], inks[3 * i + 1], inks[3 * i + 2]])) - lp);
+    letters++;
+    if (D > 0 && dl < D + 0.25) held++;
+    if (dl < D - 0.25) under++;
+  }
+  const contrast = { D, letters, held, under, inkL: palette ? palette.map((Q) => Math.abs(lstar(lumOf(Q)) - lp)) : null };
+  plan.color = { mode: col.mode, paper: P, inks, palette, cellInk, dE: dE / n, contrast };
   plan.mapRGB = { ...maps, w: mw, h: mh };
   return plan;
 }

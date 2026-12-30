@@ -98,6 +98,14 @@ the current mode are hidden.
    colors, starting from the fitted ones. The note gives the mean color error
    from afar (ΔE; under about 3 is hard to see). Dark images get dark
    backgrounds with light letters, and light images the reverse.
+
+   *Minimum contrast* (20 by default; 0 turns it off) keeps every letter at
+   least that many steps of lightness (L*, 0–100) lighter or darker than the
+   background, so the text can be read up close even where the image is the
+   background's color. A letter whose ink would come closer is drawn lighter
+   or darker, and its neighbors make up the difference from afar; the note
+   says how many letters that holds. Fitted inks keep to it. Your own inks are
+   kept as you set them, and the note warns about any that come too close.
 6. **Export.** Choose the format, then *Export poster*:
      - PDF: filled outlines at true size. In black mode it is 100% black only;
        in color the background is one rectangle and each letter has its own
