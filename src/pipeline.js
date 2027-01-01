@@ -4,7 +4,7 @@
 // letter slider does not resample the image.
 
 import { charsOf, glyphSet, glyphWidth } from './core/skeletons.js';
-import { grid, fitCellWidth, normalizeText, fillCells, wrapFits, fillProp, propCells, propFrame } from './core/layout.js';
+import { grid, fitCellWidth, normalizeText, fillCells, wrapFits, fillProp, propCells, propFrame, monoColumns, scatterColumns, propColumns, propColumnRows, monoGap } from './core/layout.js';
 import { planCrop, coverageMap, colorMaps, autoLevels } from './core/tone.js';
 import { makePlan } from './core/plan.js';
 import { makeColorPlan } from './core/color.js';
@@ -15,6 +15,12 @@ export { withDefaults };
 
 /** A blank white image, for when there is none yet. */
 export const WHITE = { w: 1, h: 1, Y: new Float32Array([1]), R: new Float32Array([1]), G: new Float32Array([1]), B: new Float32Array([1]) };
+
+/** The column settings in range: 1-8 whole columns, gaps of 0-100 mm. */
+const columnsOf = (s) => ({
+  n: Math.max(1, Math.min(8, Math.round(+s.text.columns || 1))),
+  gapMm: Math.max(0, Math.min(100, +s.text.columnGap || 0)),
+});
 
 export class Pipeline {
   constructor() { this.cache = {}; this.lumaId = 0; this.luma = WHITE; }
@@ -47,14 +53,19 @@ export class Pipeline {
 
   /** Whether the text fits once in grid g (breaking at spaces wastes row ends; proportional rows hold what their widths allow). */
   fitsOnce(text, n0, s, g, prop = false) {
-    if (prop) return fillProp(text, g.area.w, g.rows, this.widthsFor(g, s), 'once', s.text.spaces, !!s.text.wrap).fits;
-    if (s.text.wrap && s.text.spaces !== 'remove') return wrapFits(text, g.cols, g.rows);
-    return n0 <= g.cols * g.rows;
+    const cs = columnsOf(s);
+    if (prop) {
+      const pc = propColumns(g.area.w, g.cw, cs.n, cs.gapMm);
+      return fillProp(text, pc.colW, pc.n * g.rows, this.widthsFor(g, s), 'once', s.text.spaces, !!s.text.wrap).fits;
+    }
+    const mc = monoColumns(g.cols, cs.n, monoGap(cs.gapMm, g.cw));
+    if (s.text.wrap && s.text.spaces !== 'remove') return wrapFits(text, mc.per, mc.n * g.rows);
+    return n0 <= mc.n * mc.per * g.rows;
   }
 
   /** The largest letter size (0.01 mm steps) at which the text fits once. */
   fitOnceWidth(text, n0, s, area, prop = false) {
-    let cw = fitCellWidth(n0, area, s.poster.aspect);
+    let cw = fitCellWidth(n0, area, s.poster.aspect, columnsOf(s));
     if (prop) {
       // proportional rows: search between the monospaced size and twice it
       let lo = 0.3, hi = Math.min(cw * 2.5, area.w);
@@ -65,7 +76,7 @@ export class Pipeline {
     if (!(s.text.wrap && s.text.spaces !== 'remove')) return cw;
     // shrink until the wrapped text fits
     let g = grid(s.poster, s.print, cw);
-    while (cw > 0.5 && !wrapFits(text, g.cols, g.rows)) { cw = Math.round((cw - 0.02) * 100) / 100; g = grid(s.poster, s.print, cw); }
+    while (cw > 0.5 && !this.fitsOnce(text, n0, s, g)) { cw = Math.round((cw - 0.02) * 100) / 100; g = grid(s.poster, s.print, cw); }
     return cw;
   }
 
@@ -96,16 +107,33 @@ export class Pipeline {
       fitCell = this.fitOnceWidth(norm.text, n0, s, g.area, prop);
     }
     let chars = null, used = 0, total = 0;
+    const cs = columnsOf(s);
     if (prop && !choose) {
-      // rows of letters at their own widths, each spread to the edge
+      // rows of letters at their own widths, each spread to the edge; in
+      // columns, the column rows side by side with gutters between
       const widthOf = this.widthsFor(g, s);
-      const f = fillProp(norm.text, g.area.w, g.rows, widthOf, s.text.fill, s.text.spaces, !!s.text.wrap);
-      propCells(g, f.rows.map((row) => row.map(widthOf)));
-      chars = f.rows.flat(); used = f.used; total = f.total;
+      const pc = propColumns(g.area.w, g.cw, cs.n, cs.gapMm);
+      const f = fillProp(norm.text, pc.colW, pc.n * g.rows, widthOf, s.text.fill, s.text.spaces, !!s.text.wrap);
+      if (pc.n > 1) {
+        const cr = propColumnRows(f.rows, g.rows, pc, widthOf);
+        propCells(g, cr.widths, { pieces: cr.pieces });
+        chars = cr.chars;
+      } else {
+        propCells(g, f.rows.map((row) => row.map(widthOf)));
+        chars = f.rows.flat();
+      }
+      used = f.used; total = f.total;
     } else if (prop && choose) {
       propFrame(g);   // the letters, and so the boxes, come from the plan
     } else if (!choose) {
-      ({ chars, used, total } = fillCells(norm.text, g.n, s.text.fill, s.text.spaces, g.cols, !!s.text.wrap, s.text.align));
+      const mc = monoColumns(g.cols, cs.n, monoGap(cs.gapMm, g.cw));
+      if (mc.n > 1) {
+        // fill the column rows as a narrower grid, then lay them side by side
+        const v = fillCells(norm.text, mc.per * mc.n * g.rows, s.text.fill, s.text.spaces, mc.per, !!s.text.wrap, s.text.align);
+        chars = scatterColumns(g, v.chars, mc); used = v.used; total = v.total;
+      } else {
+        ({ chars, used, total } = fillCells(norm.text, g.n, s.text.fill, s.text.spaces, g.cols, !!s.text.wrap, s.text.align));
+      }
     }
     const n = g.n;
 
@@ -132,9 +160,9 @@ export class Pipeline {
     }
     // ...and the plan also on the whole poster setting (letter widths and shape
     // change the characters, the boxes and the glyphs without changing the map's size)
-    // (fitted characters ignore the text; only they use the stroke weight)
+    // (fitted characters ignore the text and its columns; only they use the stroke weight)
     const planKey = JSON.stringify([mapKey, s.poster, s.print.bleed,
-      choose ? { ...s.text, text: null } : s.text, choose ? s.letters : { ...s.letters, weight: null },
+      choose ? { ...s.text, text: null, columns: null, columnGap: null } : s.text, choose ? s.letters : { ...s.letters, weight: null },
       s.print.spread, colorMode ? s.color : null]);
     if (this.cache.planKey !== planKey) {
       this.cache.plan = colorMode ? makeColorPlan(g, chars, this.cache.rgb, s)
@@ -151,7 +179,7 @@ export class Pipeline {
       s, g, chars, plan: this.cache.plan,
       info: {
         unsupported: norm.unsupported, textLength: n0, used, total, fitCell,
-        lowRes: this.luma !== WHITE && pxPerCell < 2, pxPerCell, crop, cells: g.n,
+        lowRes: this.luma !== WHITE && pxPerCell < 2, pxPerCell, crop, cells: g.ccol ? g.ccol.reduce((k, c) => k + (c >= 0 ? 1 : 0), 0) : g.n,   // letters the text can use (not gutters)
         chooser: choose ? this.cache.plan.chooser : null,
       },
     };

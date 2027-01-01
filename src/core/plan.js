@@ -24,7 +24,7 @@
 import { geometry, coverageTable, legibilityLimit } from './glyphs.js';
 import { RowDiffuser, shares } from './diffuse.js';
 import { glyphSet } from './skeletons.js';
-import { boxMean, boxSpan, cellIndexAt } from './layout.js';
+import { boxMean, boxSpan, cellIndexAt, isGutter } from './layout.js';
 
 /** Samples of the coverage map per cell, across and down. */
 export const MAP_X = 6, MAP_Y = 9;
@@ -148,6 +148,8 @@ export function makePlan(g, chars, C, settings) {
     for (let q = 0; q < s1 - s0; q++) {
       const i = ltr ? s0 + q : s1 - 1 - q;
       const gl = glyphs[cellGlyph[i]];
+      // a column gap is an edge: it neither takes error nor passes it on
+      if (isGutter(g, i)) { achieved[i] = 0; dif.skip(); continue; }
       const [x0, x1] = boxSpan(g, i);
       const want = target[i] + (diffuse ? dif.take(x0, x1, inc)[0] : 0);
       const a = Math.min(gl.cMax * share[i], Math.max(gl.cMin * share[i], want));
@@ -192,16 +194,19 @@ export function makePlan(g, chars, C, settings) {
   // compression) against what their characters can reach. Without
   // compression that is the image's own tone.
   // (neighbors: the boxes beside it, and those above and below its middle)
+  // Column gaps are empty on purpose: never warned about, and not counted
+  // as neighbors, or every letter beside one would look unable to reach.
   const warn = new Int8Array(n);
   let nDark = 0, nLight = 0;
   for (let i = 0; i < n; i++) {
+    if (isGutter(g, i)) continue;
     const r = g.crow[i], mid = g.cx[i] + g.cwid[i] / 2;
     let t = 0, lo3 = 0, hi3 = 0, m = 0;
     for (let dy = -1; dy <= 1; dy++) {
       const j0 = dy ? cellIndexAt(g, r + dy, mid) : i;
       if (j0 < 0) continue;
       for (let j = j0 - 1; j <= j0 + 1; j++) {
-        if (j < g.rowStart[r + dy] || j >= g.rowStart[r + dy + 1]) continue;
+        if (j < g.rowStart[r + dy] || j >= g.rowStart[r + dy + 1] || isGutter(g, j)) continue;
         const gl = glyphs[cellGlyph[j]];
         t += target[j]; lo3 += gl.cMin * share[j]; hi3 += gl.cMax * share[j]; m++;
       }

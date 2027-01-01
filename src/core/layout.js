@@ -74,7 +74,7 @@ export function grid(poster, print = {}, cellOverride = null) {
 /** Equal boxes, cols to a row. */
 export function monoCells(g) {
   const n = g.cols * g.rows;
-  g.n = n; g.prop = false;
+  g.n = n; g.prop = false; g.ccol = null;
   g.rowStart = Int32Array.from({ length: g.rows + 1 }, (_, r) => r * g.cols);
   g.cx = Float64Array.from({ length: n }, (_, i) => (i % g.cols) * g.cw);
   g.cwid = new Float64Array(n).fill(g.cw);
@@ -89,9 +89,12 @@ export function monoCells(g) {
  * Proportional boxes: each row's letters at their natural widths (mm), the
  * row's leftover width spread equally over its boxes so it runs edge to
  * edge. The grid spans the whole letter area's width.
- * @param rows  per row, the natural widths of its letters
+ * @param rows    per row, the natural widths of its letters
+ * @param pieces  columns (see propColumns): per row, its runs of boxes as
+ *                [count, width, column], each run spread to its own width
+ *                (column -1 for a gutter). Sets g.ccol, each box's column.
  */
-export function propCells(g, rows, { spread = true } = {}) {
+export function propCells(g, rows, { spread = true, pieces = null } = {}) {
   g.prop = true;
   g.rowW = g.area.w;
   g.gx = g.area.x;
@@ -99,10 +102,23 @@ export function propCells(g, rows, { spread = true } = {}) {
   g.n = n;
   g.rowStart = new Int32Array(g.rows + 1);
   g.cx = new Float64Array(n); g.cwid = new Float64Array(n); g.cn = new Float64Array(n); g.crow = new Int32Array(n);
+  g.ccol = pieces ? new Int8Array(n) : null;
   let i = 0;
   for (let r = 0; r < g.rows; r++) {
     g.rowStart[r] = i;
     const row = rows[r] || [];
+    if (pieces) {
+      // each run (a column's stretch of the row, or a gutter) to its own width
+      let x = 0, k = 0;
+      for (const [cnt, W, col] of pieces[r]) {
+        const part = row.slice(k, k + cnt), nat = part.reduce((s2, w) => s2 + w, 0);
+        const extra = spread && cnt ? Math.max(0, W - nat) / cnt : 0;
+        let xi = x;
+        for (const w of part) { g.cx[i] = xi; g.cn[i] = w; g.cwid[i] = w + extra; g.crow[i] = r; g.ccol[i] = col; xi += w + extra; i++; }
+        x += W; k += cnt;
+      }
+      continue;
+    }
     const nat = row.reduce((s2, w) => s2 + w, 0);
     const extra = spread && row.length ? Math.max(0, g.rowW - nat) / row.length : 0;
     let x = 0;
@@ -113,6 +129,90 @@ export function propCells(g, rows, { spread = true } = {}) {
   g.mw = Math.max(1, Math.round(g.rowW / (g.cw / g.mapX)));
   g.mh = g.rows * g.mapY;
   return g;
+}
+
+// ---------- columns ----------
+//
+// Long text reads better in columns. The text runs down the first column,
+// then the next, like a newspaper. Each column is a narrower page of its own
+// rows: the text is filled into n * rows "column rows" (fill, wrap and align
+// as usual, each column row a row), then laid out side by side. The gutters
+// between columns are empty paper: their cells hold null, the empty letter,
+// whatever the Spaces setting.
+
+/** Whether box i of grid g lies in a column gap (empty on purpose). */
+export const isGutter = (g, i) => !!g.ccol && g.ccol[i] < 0;
+
+/** A column gap of `mm` in whole monospaced cells of width cw: the nearest, at least one when mm > 0. */
+export const monoGap = (mm, cw) => (mm > 0 ? Math.max(1, Math.round(mm / cw)) : 0);
+
+/**
+ * Monospaced columns on a row of `cols` cells: n columns of `per` letters,
+ * `gap` cells apart, with any cells left over split between the two ends
+ * (`left` of them before the first column). Fewer columns when the row is too
+ * short for n of at least one letter.
+ */
+export function monoColumns(cols, n = 1, gap = 0) {
+  n = Math.max(1, Math.floor(n || 1)); gap = Math.max(0, Math.round(gap || 0));
+  while (n > 1 && Math.floor((cols - (n - 1) * gap) / n) < 1) n--;
+  if (n === 1) return { n: 1, gap: 0, per: cols, left: 0 };
+  const per = Math.floor((cols - (n - 1) * gap) / n);
+  return { n, gap, per, left: Math.floor((cols - n * per - (n - 1) * gap) / 2) };
+}
+
+/**
+ * Lay the characters of the column rows (per x n*rows, column by column) out
+ * on a cols x rows grid; every other cell is empty (null). Sets g.ccol (each
+ * cell's column, -1 off the columns).
+ */
+export function scatterColumns(g, virt, mc) {
+  const chars = new Array(g.cols * g.rows).fill(null);
+  g.ccol = new Int8Array(g.cols * g.rows).fill(-1);
+  for (let c = 0; c < mc.n; c++) {
+    const x0 = mc.left + c * (mc.per + mc.gap);
+    for (let r = 0; r < g.rows; r++) {
+      for (let j = 0; j < mc.per; j++) {
+        const i = r * g.cols + x0 + j;
+        chars[i] = virt[(c * g.rows + r) * mc.per + j];
+        g.ccol[i] = c;
+      }
+    }
+  }
+  return chars;
+}
+
+/**
+ * Proportional columns across a row of width rowW: n columns of colW mm,
+ * gapW mm apart. Fewer columns when a column would be under two letter
+ * widths (cw).
+ */
+export function propColumns(rowW, cw, n = 1, gapW = 0) {
+  n = Math.max(1, Math.floor(n || 1)); gapW = Math.max(0, gapW || 0);
+  while (n > 1 && (rowW - (n - 1) * gapW) / n < 2 * cw) n--;
+  if (n === 1) return { n: 1, colW: rowW, gapW: 0 };
+  return { n, colW: (rowW - (n - 1) * gapW) / n, gapW };
+}
+
+/**
+ * The boxes of proportional columns: the column rows' characters (n * rows
+ * rows, column by column) side by side, each column spread to its width,
+ * with one empty box (null) the width of the gap between them.
+ * @returns {{chars: Array<string|null>, widths: number[][], pieces}} per row, for propCells
+ */
+export function propColumnRows(colRows, rows, pc, widthOf) {
+  const chars = [], widths = [], pieces = [];
+  for (let r = 0; r < rows; r++) {
+    const rc = [], rw = [], rp = [];
+    for (let c = 0; c < pc.n; c++) {
+      const row = colRows[c * rows + r] || [];
+      rc.push(...row); rw.push(...row.map(widthOf)); rp.push([row.length, pc.colW, c]);
+      if (c === pc.n - 1) continue;
+      if (pc.gapW > 0) { rc.push(null); rw.push(pc.gapW); rp.push([1, pc.gapW, -1]); }
+      else rp.push([0, 0, -1]);
+    }
+    chars.push(...rc); widths.push(rw); pieces.push(rp);
+  }
+  return { chars, widths, pieces };
 }
 
 /**
@@ -127,7 +227,7 @@ export function propFrame(g) {
   g.mw = Math.max(1, Math.round(g.rowW / (g.cw / g.mapX)));
   g.mh = g.rows * g.mapY;
   // no boxes yet (the monospaced ones the grid was made with do not apply)
-  g.n = 0; g.rowStart = null; g.cx = g.cwid = g.cn = g.crow = null;
+  g.n = 0; g.rowStart = null; g.cx = g.cwid = g.cn = g.crow = null; g.ccol = null;
   return g;
 }
 
@@ -224,9 +324,18 @@ export function fillProp(text, rowW, nRows, widthOf, mode, spaces = 'dot', wrap 
   return { rows, used, total, fits };
 }
 
-/** The largest cell width (to 0.01 mm) at which `n` characters fill the area at least once. */
-export function fitCellWidth(n, area, aspect = CELL_ASPECT) {
-  const count = (cw) => Math.floor(area.w / cw + 1e-9) * Math.floor(area.h / (cw * aspect) + 1e-9);
+/**
+ * The largest cell width (to 0.01 mm) at which `n` characters fill the area
+ * at least once; with `columns` ({n, gapMm}), the cells of the columns only.
+ */
+export function fitCellWidth(n, area, aspect = CELL_ASPECT, columns = null) {
+  const across = (cw) => {
+    const cols = Math.floor(area.w / cw + 1e-9);
+    if (!columns || columns.n <= 1) return cols;
+    const mc = monoColumns(cols, columns.n, monoGap(columns.gapMm, cw));
+    return mc.n * mc.per;
+  };
+  const count = (cw) => across(cw) * Math.floor(area.h / (cw * aspect) + 1e-9);
   let lo = 0.2, hi = Math.min(area.w, area.h / aspect);
   if (count(hi) >= n) return Math.floor(hi * 100) / 100;
   for (let it = 0; it < 60; it++) {

@@ -565,7 +565,7 @@ function bindNumber(id, path, { min = -Infinity, max = Infinity, integer = false
     let v = parseFloat(el.value);
     if (!isFinite(v)) { el.value = getByPath(path); return; }
     v = Math.min(max, Math.max(min, integer ? Math.round(v) : v)); el.value = v;
-    setByPath(path, v); commit(); replan(0);
+    setByPath(path, v); commit(); replan(0); updateVisibility();
   });
   return { sync: () => { el.value = getByPath(path); } };
 }
@@ -603,6 +603,8 @@ const bindings = [
   bindCheck('stripPunct', 'text.stripPunct'),
   bindCheck('wrap', 'text.wrap'),
   bindSeg('alignSeg', 'align', 'text.align'),
+  bindNumber('columns', 'text.columns', { min: 1, max: 8, integer: true }),
+  bindNumber('columnGap', 'text.columnGap', { min: 0, max: 100 }),
   bindRange('variety', 'text.variety', { scale: 100, fmt: (v) => `${v}%` }),
   { sync: () => { $('projectName').value = state.name; } },
   bindSeg('sourceSeg', 'source', 'text.source'),
@@ -731,6 +733,7 @@ function updateVisibility() {
   $('chooseGroup').hidden = !choose;
   // proportional rows always run edge to edge, so alignment does not apply
   $('alignRow').hidden = !s.text.wrap || s.text.spaces === 'remove' || s.poster.widths === 'prop';
+  $('columnGapRow').hidden = !(s.text.columns > 1);
   $('textGroup').hidden = choose;
   $('weightRow').hidden = !choose;
   $('varyRow').hidden = choose;

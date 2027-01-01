@@ -31,7 +31,11 @@ the current mode are hidden.
    letters cannot follow. *Saturation* (color modes only) makes colors stronger
    or grayer at the same lightness. *Fit tones* compresses the image into the range most
    of the text's letters can reach.
-2. **Text.** *Letters from*: *My text*, or *Fitted* (to the image). Fitted
+2. **Poster.** A and US paper sizes or custom, orientation, margins, and the
+   letter size (a cell's width). *Match the image's shape* makes a custom
+   size with the image's proportions, as wide as the paper was, so nothing is
+   cropped.
+3. **Text.** *Letters from*: *My text*, or *Fitted* (to the image). Fitted
    characters ignore the text: every letter is drawn at one *Stroke weight*
    (under Letters; *Auto* picks the weight that loses the least of the
    image's tones, never leaving out more than half the characters), and for each cell the program picks, from the
@@ -56,12 +60,14 @@ the current mode are hidden.
      digits and spaces. A mark between two words becomes a space (red,green
      -> RED GREEN); apostrophes and digit separators join (summer's ->
      SUMMERS, 1,000 -> 1000).
+   - *Columns* split long text into 1–8 narrower columns, easier to read:
+     the text runs down the first column, then on to the next, like a
+     newspaper. *Column gap* is the empty space between them, in mm (with
+     monospaced letters, rounded to whole letter widths). Fit once, breaking
+     lines at spaces and alignment all work per column, and the PDF's
+     invisible text layer reads column by column.
    - Accents are dropped and curly quotes made plain. Anything else the
      letters do not include is listed, and you can skip or replace it.
-3. **Poster.** A and US paper sizes or custom, orientation, margins, and the
-   letter size (a cell's width). *Match the image's shape* makes a custom
-   size with the image's proportions, as wide as the paper was, so nothing is
-   cropped.
 4. **Letters.**
    - *Letter widths*: *Monospaced* (every letter one cell) or *Proportional*
      (I narrow, M wide, as in normal type), with each row's spare width
@@ -75,8 +81,11 @@ the current mode are hidden.
      the other; *Per letter* (the default) gives each letter one weight.
    - *Thickest stroke* caps how heavy any letter may get (not used by fitted
      characters, which have one stroke weight).
+   - *Thinnest stroke* and *Smallest gap* are what your printer can hold: no
+     stroke is drawn thinner, and no space inside or between letters
+     narrower. The test print (under Export) shows what yours holds.
    - *Legibility limit* at 100% keeps every space inside a letter, and
-     between letters, at least the smallest gap (see Export). Below 100% letters stay
+     between letters, at least the smallest gap. Below 100% letters stay
      lighter and more open; above it, darks get darker and letters close up.
    - *Error diffusion* (on by default) passes what a letter cannot reach to
      the letters around it, so areas keep their overall tone or color. Off,
@@ -115,8 +124,7 @@ the current mode are hidden.
      - PNG: for screens, at 72–300 dpi (up to 100 million pixels; the note under
        *Resolution* gives the size).
 
-   *Printer limits and test print* (folded away) holds what your printer can
-   hold: *Thinnest stroke* and *Smallest gap*.
+   *Test print and ink spread* (folded away):
    - *Print test…* makes one A4 or Letter page at true size: a crop of the
      poster, a gray ramp drawn in letters, a ladder of fine lines and gaps,
      and a 100 mm ruler. Choose the widest gap that closed up under *Widest

@@ -113,6 +113,35 @@ letter of the next row collects what lies under its own stretch.
 - Strokes touch where their segments cross, even between vertices, so a
   stretched X stays one letter.
 
+## Columns
+
+`text.columns` (1–8) and `text.columnGap` (mm), in
+`layout.js`. Each column is treated as a narrower page: the text is filled
+into n × rows *column rows* with the ordinary fill (repeat, once, cut; wrap
+and align per column row), then the column rows are laid side by side.
+Downstream they are ordinary boxes, except that error diffusion and tone
+warnings (in the planner and the color planner) treat gaps as edges
+(`isGutter`).
+
+- **Monospaced** (`monoColumns`, `scatterColumns`): columns of `per`
+  letters, the gap rounded to whole cells (`monoGap`: the nearest, at least
+  one). Spare cells, when the columns do not divide the row, are split
+  between the two ends of the row and left empty.
+- **Proportional** (`propColumns`, `propColumnRows`): columns of
+  `colW` mm, exactly the gap apart. Each column row is spread to its
+  column's width (`propCells` with `pieces`); each gutter is one empty box
+  the width of the gap.
+- **Gutters are empty paper.** Their cells hold `null`, the empty letter
+  (as a blank space does), whatever the Spaces setting: no dots. They act
+  like the poster's edge: error diffusion neither takes from nor passes
+  through them (so the letters beside them do not darken), and tone
+  warnings neither flag them nor count them as neighbors.
+- `g.ccol` gives each box its column (-1 in a gutter). The notes count only
+  column cells, and the PDF's text layer is written column by column.
+- Too many columns for the width are reduced (a monospaced column needs a
+  letter; a proportional one two letter widths). Fitted characters ignore
+  the text, so they ignore columns too.
+
 ## Letter boxes and proportional letters
 
 Every grid carries its letters as boxes (`layout.js`):
