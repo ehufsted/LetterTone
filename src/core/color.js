@@ -32,7 +32,7 @@ import { encodeSRGB } from './tone.js';
 import { chooserFor, chooseChars, chooseProp, uniformPlan } from './choose.js';
 import { RowDiffuser, shares } from './diffuse.js';
 import { glyphSet } from './skeletons.js';
-import { boxMean, boxSpan, cellIndexAt, propCells } from './layout.js';
+import { boxMean, boxSpan, cellIndexAt, propCells, isGutter } from './layout.js';
 
 const CHARGE = 4;          // ΔE per unit of mean coverage, in the background search
 const ERR_CAP = 0.15;      // largest color error a cell passes on, per channel
@@ -355,6 +355,7 @@ export function makeColorPlan(g, chars, maps, s) {
       const s0 = gf.rowStart[r], s1 = gf.rowStart[r + 1];
       for (let q = 0; q < s1 - s0; q++) {
         const i = ltr ? s0 + q : s1 - 1 - q;
+        if (isGutter(gf, i)) { dif.skip(); continue; }   // a column gap: an edge, no ink
         const [x0, x1] = boxSpan(gf, i);
         if (diffuse) dif.take(x0, x1, inc); else inc.fill(0);
         const t = [0, 1, 2].map((k) => T[3 * i + k] + inc[k]);
@@ -436,6 +437,7 @@ export function makeColorPlan(g, chars, maps, s) {
       const s0 = g.rowStart[r], s1 = g.rowStart[r + 1];
       for (let q = 0; q < s1 - s0; q++) {
         const i = ltr ? s0 + q : s1 - 1 - q;
+        if (isGutter(g, i)) { inks.set(P, 3 * i); dE += deltaE(P, tOf(T, i)); dif.skip(); continue; }   // a column gap shows paper
         const [x0, x1] = boxSpan(g, i);
         if (diffuse) dif.take(x0, x1, inc); else inc.fill(0);
         const t = [0, 1, 2].map((k) => T[3 * i + k] + inc[k]);

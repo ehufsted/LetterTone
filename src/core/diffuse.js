@@ -100,6 +100,9 @@ export class RowDiffuser {
     }
   }
 
+  /** A box that takes no part (a column gap, like the poster's edge): the row's carry stops here. */
+  skip() { this.carry.fill(0); }
+
   deposit(s0, s1, amount, k) {
     const span = s1 - s0;
     if (!(span > 0) || !amount) return;

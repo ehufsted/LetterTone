@@ -249,15 +249,22 @@ export async function posterPDF(g, texts, opts, deflate) {
       // proportional rows place every character on its own box
       const fs = g.ch * 0.8 * K;
       c += `BT 3 Tr /F2 ${fmt(fs, 2)} Tf\n`;
-      for (let r = 0; r < g.rows; r++) {
-        const y = (PH - (o + g.gy + (r + 0.8) * g.ch)) * K;
-        if (!g.prop) {
+      const box = (i, r) => `${fmt((g.cwid[i] * K) / (0.6 * fs) * 100, 2)} Tz 1 0 0 1 ${fmt((o + g.gx + g.cx[i]) * K)} ${fmt((PH - (o + g.gy + (r + 0.8) * g.ch)) * K)} Tm ${pdfString(chars[i])} Tj\n`;
+      // in columns, each column top to bottom, then the next, so the text
+      // copies out in reading order (gutters are left out)
+      let nCol = 0;   // (a loop: spreading a big poster's boxes into Math.max overflows the stack)
+      if (g.ccol) for (let i = 0; i < g.n; i++) if (g.ccol[i] + 1 > nCol) nCol = g.ccol[i] + 1;
+      for (let col = 0; col < nCol; col++) {
+        for (let r = 0; r < g.rows; r++) {
+          for (let i = g.rowStart[r]; i < g.rowStart[r + 1]; i++) if (g.ccol[i] === col) c += box(i, r);
+        }
+      }
+      if (!nCol) {
+        for (let r = 0; r < g.rows; r++) {
+          if (g.prop) { for (let i = g.rowStart[r]; i < g.rowStart[r + 1]; i++) c += box(i, r); continue; }
+          const y = (PH - (o + g.gy + (r + 0.8) * g.ch)) * K;
           const row = chars.slice(g.rowStart[r], g.rowStart[r + 1]).join('');
           c += `${fmt((g.cw * K) / (0.6 * fs) * 100, 2)} Tz 1 0 0 1 ${fmt((o + g.gx) * K)} ${fmt(y)} Tm ${pdfString(row)} Tj\n`;
-          continue;
-        }
-        for (let i = g.rowStart[r]; i < g.rowStart[r + 1]; i++) {
-          c += `${fmt((g.cwid[i] * K) / (0.6 * fs) * 100, 2)} Tz 1 0 0 1 ${fmt((o + g.gx + g.cx[i]) * K)} ${fmt(y)} Tm ${pdfString(chars[i])} Tj\n`;
         }
       }
       c += 'ET\n';
@@ -333,7 +340,7 @@ export async function testStripPDF(result, trace, deflate, { paper = 'A4', name 
   const rg = monoCells({ ...g, cols: bc * steps, rows: br, gx: 0, gy: 0,
     area: { x: 0, y: 0, w: bc * steps * g.cw, h: br * g.ch } });
   const rampChars = [];
-  const textChars = chars.filter((ch) => ch !== ' ');
+  const textChars = chars.filter((ch) => ch && ch !== ' ');   // not spaces, nor the empty cells of column gaps
   for (let i = 0; i < rg.cols * rg.rows; i++) rampChars.push(textChars.length ? textChars[i % textChars.length] : 'A');
   if (g.prop && s.text.source !== 'choose') {
     // a proportional poster's ramp uses its letters: each at its natural

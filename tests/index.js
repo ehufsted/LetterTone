@@ -11,6 +11,7 @@ import * as auto from './auto.js';
 import * as diffuse from './diffuse.js';
 import * as shape from './shape.js';
 import * as prop from './prop.js';
+import * as columns from './columns.js';
 
 export const SECTIONS = [
   ['core.glyphs', glyphs],
@@ -22,6 +23,7 @@ export const SECTIONS = [
   ['diffuse', diffuse],
   ['shape', shape],
   ['prop', prop],
+  ['columns', columns],
 ];
 
 /** Headless: run every section (or those named). */
